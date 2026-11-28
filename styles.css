@@ -627,3 +627,14 @@ input[type="date"] { width: 100%; min-height: 44px; padding: 8px 12px; border: 1
 .ritmos { display: grid; gap: 6px; }
 .ritmo-grupo { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .ritmo-lbl { font-size: 13px; font-weight: 600; color: var(--muted); min-width: 44px; }
+
+/* Peso: semanas sin seguir el plan y lo que falta para calibrar */
+.sem-tabla tr.fuera th, .sem-tabla tr.fuera td:not(:last-child) { color: var(--muted); text-decoration: line-through; }
+.sem-tabla .sem-sin-plan { width: 18px; height: 18px; accent-color: var(--accent); }
+.calib-faltan { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 14px; }
+.calib-cambio { display: grid; gap: 6px; margin-top: 4px; }
+.calib-cambio .lbl { font-size: 13px; color: var(--muted); font-weight: 400; }
+.calib-cambio-fila { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.calib-cambio-fila input[type="date"] { width: auto; min-height: 40px; }
+#peso-semanas .col-sin-plan { white-space: normal; line-height: 1.1; text-align: center; }
+#peso-semanas td:last-child { text-align: center; }

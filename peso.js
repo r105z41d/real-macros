@@ -129,7 +129,7 @@
     if (!w.length) { $('peso-semanas').innerHTML = ''; return; }
     var sinPlan = p.semanasSinPlan || [];
     $('peso-semanas').innerHTML = '<thead><tr><th scope="col">Semana del</th><th scope="col">Promedio</th><th scope="col">Pesajes</th><th scope="col">Cambio</th>' +
-      '<th scope="col">Sin plan</th></tr></thead><tbody>' +
+      '<th scope="col" class="col-sin-plan">Sin<br>plan</th></tr></thead><tbody>' +
       w.map(function (x) {
         var c = x.cambio;
         var fuera = sinPlan.indexOf(x.semana) >= 0;
