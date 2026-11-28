@@ -9,8 +9,10 @@
 
   var CORTO = { lun: 'Lun', mar: 'Mar', mie: 'Mié', jue: 'Jue', vie: 'Vie', sab: 'Sáb', dom: 'Dom' };
   var LARGO = { lun: 'Lunes', mar: 'Martes', mie: 'Miércoles', jue: 'Jueves', vie: 'Viernes', sab: 'Sábado', dom: 'Domingo' };
-  var HOY = D.DIAS[(new Date().getDay() + 6) % 7]; // getDay(): 0 = domingo
+  var HOY = A.hoyDia();
   var dia = HOY;
+  // Pasada la medianoche (o al volver a la app otro día), «hoy» cambia; si se veía hoy, se pasa al nuevo.
+  A.alCambiarDia(function (nuevo, viejo) { if (dia === viejo) dia = nuevo; HOY = nuevo; });
   var quitado = null; // { pid, dia, item, index } para deshacer
 
   function indices() {
@@ -101,6 +103,7 @@
     if (!obj) {
       $('dia-medidores').innerHTML = '<p class="hint">Completa el perfil (peso, altura, edad) para ver su objetivo. <a href="#perfil">Ir a Perfil</a></p>';
       $('dia-resumen-nota').textContent = '';
+      $('dia-fibra').hidden = true;
       return;
     }
     var filas = [
@@ -126,7 +129,7 @@
     }).join('');
     var nota = t.faltan.length
       ? t.faltan.length + ' línea(s) ya no tienen alimento o receta y suman 0.'
-      : 'Diferencia = objetivo − total, como en tu hoja «Objetivo».';
+      : 'Diferencia = objetivo − total: si es positiva te falta, si es negativa te pasaste.';
     if (r.modo === 'ejercicio') {
       var nombreDia = LARGO[dia].toLowerCase();
       nota = (r.kcalEjercicio > 0
@@ -134,6 +137,21 @@
         : 'El ' + nombreDia + ' no tiene ejercicio: su objetivo usa solo el gasto base.') + ' ' + nota;
     }
     $('dia-resumen-nota').textContent = nota;
+    // Fibra del día (OMS 2023: 25 g o más). Solo cuenta los alimentos que tienen el dato.
+    var fib = C.fibraDia(plan(p), ix.al, ix.rec);
+    var cajaFibra = $('dia-fibra');
+    var hayLineas = plan(p).length > 0;
+    cajaFibra.hidden = !hayLineas;
+    if (hayLineas && fib.sinDato >= plan(p).length) {
+      // Ningún alimento del día tiene el dato: no es que falte fibra, es que falta anotarla.
+      cajaFibra.className = 'fibra-dia';
+      cajaFibra.textContent = 'Fibra: los alimentos de este día todavía no tienen el dato. Agrégalo en Alimentos para ver el total (la OMS recomienda 25 g o más al día).';
+    } else if (hayLineas) {
+      var falta = C.avisoFibra(fib.g);
+      cajaFibra.className = 'fibra-dia' + (falta ? ' is-off' : '');
+      cajaFibra.textContent = (falta || 'Fibra: ' + A.fmt(fib.g, 0) + ' g, dentro de los 25 g o más que recomienda la OMS.') +
+        (fib.sinDato ? ' (' + fib.sinDato + (fib.sinDato === 1 ? ' línea no tiene' : ' líneas no tienen') + ' dato de fibra: agrégalo en Alimentos.)' : '');
+    }
   }
 
   /** Tras cambiar gramos: actualiza esa fila, el resumen y la semana sin redibujar la lista (no pierde el foco). */

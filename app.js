@@ -49,8 +49,14 @@
     if (!s.perfiles.some(function (p) { return p.id === s.activo; })) {
       s.activo = s.perfiles.length ? s.perfiles[0].id : null;
     }
+    // Factores de antes por debajo de 1,40 (×1,2 y ×1,375) → ×1,40, con aviso al abrir la app.
+    s.perfiles.forEach(function (p) {
+      var a = D.subirFactor(p);
+      if (a) avisosInicio.push(a);
+    });
     return s;
   }
+  var avisosInicio = [];
   var state = normalizar(S.load());
 
   function activo() {
@@ -64,7 +70,7 @@
   var DIAS = D.DIAS;
   var CORTO = { lun: 'Lun', mar: 'Mar', mie: 'Mié', jue: 'Jue', vie: 'Vie', sab: 'Sáb', dom: 'Dom' };
   var LARGO = { lun: 'lunes', mar: 'martes', mie: 'miércoles', jue: 'jueves', vie: 'viernes', sab: 'sábado', dom: 'domingo' };
-  var HOY = DIAS[(new Date().getDay() + 6) % 7]; // getDay(): 0 = domingo
+  var HOY = C.diaSemana(new Date()); // se vuelve a calcular al volver a la app y a medianoche (revisarDia)
   // Cómo es el resto del día sin contar el ejercicio (FAO: un oficinista ronda 1,55).
   var PAL = [
     [1.4, 'Casi todo el día sentado, pocos pasos (≈1,40)'],
@@ -266,9 +272,37 @@
     function n(x, uno, varios) { return x + ' ' + (x === 1 ? uno : varios); }
     var resumen = n(state.perfiles.length, 'perfil', 'perfiles') + ', ' + n(state.alimentos.length, 'alimento', 'alimentos') + ' y ' + n(state.recetas.length, 'receta', 'recetas');
     descargar(archivo, D.exportar(state)).then(function (ok) {
-      if (ok) avisar('ok', 'Copia completa guardada en «' + archivo + '»: ' + resumen + ', con días, entreno y pesos.');
+      if (!ok) return;
+      var c = S.leerCopia();
+      c.ultima = C.fechaLocal(new Date());
+      S.guardarCopia(c);
+      pintarRecordatorioCopia();
+      avisar('ok', 'Copia completa guardada en «' + archivo + '»: ' + resumen + ', con días, entreno y pesos.');
     });
   });
+
+  /**
+   * Recordatorio de la copia: los datos viven en este navegador (salvo con la nube de claude.ai) y se pierden
+   * si se borran; a los 30 días sin copia (o desde el primer uso) se recuerda «Descargar copia completa».
+   */
+  function recordatorioCopia() {
+    if (!state.perfiles.length || S.estado().modo === 'nube') return null;
+    var c = S.leerCopia();
+    var hoyIso = C.fechaLocal(new Date());
+    if (!c.primerUso) { c.primerUso = hoyIso; S.guardarCopia(c); }
+    var desde = c.ultima || c.primerUso;
+    if (!C.necesitaCopia(desde, hoyIso)) return null;
+    var dias = C.diaNum(hoyIso) - C.diaNum(desde);
+    return c.ultima
+      ? 'Hace ' + dias + ' días que no descargas una copia completa. Si se borran los datos del navegador, se pierde todo: descárgala y guárdala aparte.'
+      : 'Todavía no has descargado una copia completa. Si se borran los datos del navegador, se pierde todo: descárgala y guárdala aparte.';
+  }
+  function pintarRecordatorioCopia() {
+    var r = recordatorioCopia();
+    $('datos-recordatorio').textContent = r || '';
+    $('datos-recordatorio').hidden = !r;
+    return r;
+  }
   $('btn-respaldo-importar').addEventListener('click', function () { pedirArchivo(); });
 
   // ---------- Importar ----------
@@ -322,6 +356,7 @@
     if (r.dias.length) lineas.push('Días: ' + r.dias.join('; '));
     if (r.entreno.length) lineas.push('Entreno: ' + r.entreno.join('; '));
     if (r.pesos.length) lineas.push('Pesos: ' + r.pesos.join('; '));
+    (r.avisos || []).forEach(function (a) { lineas.push('Aviso: ' + a); });
     r.errores.forEach(function (e) { lineas.push('Omitido: ' + e); });
     avisar(r.errores.length ? 'bad' : 'ok', 'Importado desde «' + nombreArchivo + '».', lineas);
   }
@@ -356,12 +391,40 @@
     }
   });
 
+  // ---------- Número leído ----------
+  // En los formularios, mientras se escribe un número con punto, coma o espacios, se muestra junto al campo
+  // cómo lo entendió la app («1.250» → 1250; «1,25» → 1,25), para que un separador no cambie el valor sin verlo.
+  function numeroLeido(el) {
+    if (!el.matches || !el.matches('input[inputmode="decimal"], input[inputmode="numeric"]')) return;
+    if (!el.closest('.field, .field-inline')) return;
+    var sig = el.nextElementSibling;
+    var caja = sig && sig.classList.contains('leido') ? sig : null;
+    var txt = el.value.trim();
+    var v = D.num(txt);
+    if (!(/[.,\s]/.test(txt) && ok(v))) { if (caja) caja.remove(); return; }
+    if (!caja) {
+      caja = document.createElement('small');
+      caja.className = 'leido';
+      el.insertAdjacentElement('afterend', caja);
+    }
+    caja.textContent = 'Se lee como ' + fmtIn(v, 4);
+  }
+  document.addEventListener('input', function (e) { numeroLeido(e.target); }, true);
+  document.addEventListener('focusout', function (e) {
+    var sig = e.target && e.target.nextElementSibling;
+    if (sig && sig.classList && sig.classList.contains('leido')) sig.remove();
+  });
+
   // ---------- Formulario ----------
   var form = $('perfil-form');
   var selFactor = $('f-factor');
   selFactor.innerHTML = C.FACTORES.map(function (f) {
     return '<option value="' + f.valor + '">' + f.nombre + ' · ' + fmtUp(f.valor, 3) + ' — ' + f.detalle + '</option>';
   }).join('') + '<option value="otro">Otro factor…</option>';
+
+  $('f-condiciones').innerHTML = Object.keys(D.CONDICIONES).map(function (c) {
+    return '<label class="check"><input type="checkbox" name="condicion" value="' + c + '"> ' + esc(D.CONDICIONES[c]) + '</label>';
+  }).join('');
 
   function setRadio(name, value) {
     var r = form.querySelector('input[name="' + name + '"][value="' + value + '"]');
@@ -378,6 +441,7 @@
     $('f-peso').value = fmtIn(p.peso, 2);
     $('f-altura').value = fmtIn(p.altura, 1);
     $('f-edad').value = fmtIn(p.edad, 0);
+    $('f-cintura').value = fmtIn(p.cintura, 1);
 
     var enLista = C.FACTORES.some(function (f) { return f.valor === p.factor; });
     selFactor.value = enLista ? String(p.factor) : 'otro';
@@ -394,6 +458,10 @@
 
     $('f-prot').value = fmtIn(p.protGkg, 2);
     $('f-grasa').value = fmtIn(p.grasaPct, 1);
+    var cs = D.condicionesValidas(p.condiciones);
+    form.querySelectorAll('input[name="condicion"]').forEach(function (el) { el.checked = cs.indexOf(el.value) >= 0; });
+    $('f-condiciones-cambio').hidden = true;
+    form.querySelectorAll('.leido').forEach(function (el) { el.remove(); });
     form.querySelectorAll('[aria-invalid]').forEach(function (el) { el.removeAttribute('aria-invalid'); });
   }
 
@@ -436,10 +504,12 @@
       peso: num('f-peso', enRango('peso')),
       altura: num('f-altura', enRango('altura')),
       edad: num('f-edad', enRango('edad')),
+      cintura: num('f-cintura', enRango('cintura')),
       factor: factor,
       ajuste: ajuste,
       protGkg: num('f-prot', enRango('protGkg')),
-      grasaPct: num('f-grasa', enRango('grasaPct'))
+      grasaPct: num('f-grasa', enRango('grasaPct')),
+      condiciones: Array.prototype.map.call(form.querySelectorAll('input[name="condicion"]:checked'), function (el) { return el.value; })
     };
   }
 
@@ -447,8 +517,16 @@
   function guardarBorrador(b) {
     var p = activo();
     if (!p) return;
+    // Un objetivo de menos de 800 kcal (algún día de la semana) no se guarda: solo se usa con control médico.
+    var g = C.revisarGuardado(b, entrenoDe(p));
+    if (!g.ok) {
+      var el = $('save-status');
+      el.textContent = g.error;
+      el.classList.add('is-bad');
+      return;
+    }
     var nombreCambio = p.nombre !== b.nombre;
-    var vacios = { peso: 'f-peso', altura: 'f-altura', edad: 'f-edad' };
+    var vacios = { peso: 'f-peso', altura: 'f-altura', edad: 'f-edad', cintura: 'f-cintura' };
     Object.keys(b).forEach(function (k) {
       if (typeof b[k] === 'number' && !ok(b[k])) {
         if (vacios[k] && $(vacios[k]).value.trim() === '') p[k] = null;
@@ -476,6 +554,15 @@
         $('f-factor-custom').focus();
       }
     }
+    if (e.target.name === 'condicion' && e.target.checked) {
+      // Al marcar una condición: sin déficit, y con enfermedad renal, 0,8 g/kg de proteína.
+      var b = leerForm();
+      var cambios = D.ajustarPorCondiciones(b);
+      if (b.ajuste === 0) { setRadio('modo', 'mantener'); $('f-ajuste').value = ''; $('f-ajuste').disabled = true; }
+      $('f-prot').value = fmtIn(b.protGkg, 2);
+      $('f-condiciones-cambio').textContent = cambios.join(' ');
+      $('f-condiciones-cambio').hidden = !cambios.length;
+    }
     if (e.target.name === 'modoGasto') mostrarCamposGasto();
     if (e.target.id === 'f-pal' && activo()) {
       entrenoDe(activo()).palBase = parseFloat($('f-pal').value);
@@ -483,7 +570,11 @@
     if (e.target.name === 'modo') {
       var mant = getRadio('modo') === 'mantener';
       $('f-ajuste').disabled = mant;
-      if (!mant && !$('f-ajuste').value) $('f-ajuste').value = '300';
+      if (!mant && !$('f-ajuste').value) {
+        // Bajar 0,5 % o subir 0,25 % del peso por semana; sin peso, 300 kcal.
+        var k = C.ajustePorRitmo(getRadio('modo') === 'deficit' ? -0.5 : 0.25, D.num($('f-peso').value));
+        $('f-ajuste').value = ok(k) ? String(Math.abs(k)) : '300';
+      }
     }
     guardarBorrador(actualizar());
   });
@@ -502,12 +593,31 @@
     actualizar();
   });
 
-  form.querySelector('.presets').addEventListener('click', function (e) {
-    var b = e.target.closest('[data-preset]');
-    if (!b) return;
-    setRadio('modo', 'deficit');
+  // Botones de ritmo: % del peso por semana → kcal con el peso del formulario.
+  function renderRitmos(p) {
+    var hayPeso = ok(p.peso);
+    function chip(pct) {
+      var kcal = C.ajustePorRitmo(pct, p.peso);
+      var activo = hayPeso && kcal === p.ajuste;
+      return '<button type="button" class="chip" data-ritmo="' + pct + '"' + (hayPeso ? '' : ' disabled title="Anota tu peso"') +
+        ' aria-pressed="' + activo + '" aria-label="' + (pct < 0 ? 'Bajar ' : 'Subir ') + fmtUp(Math.abs(pct), 2) + ' % por semana">' +
+        fmtUp(Math.abs(pct), 2) + ' %' + (hayPeso ? ' <small>' + (kcal < 0 ? '−' : '+') + fmt(Math.abs(kcal), 0) + '</small>' : '') + '</button>';
+    }
+    function grupo(nombre, lista) {
+      return '<span class="ritmo-grupo"><span class="ritmo-lbl">' + nombre + '</span>' + lista.map(chip).join('') + '</span>';
+    }
+    $('f-ritmos').innerHTML = grupo('Bajar', C.RITMOS.filter(function (x) { return x < 0; })) +
+      grupo('Subir', C.RITMOS.filter(function (x) { return x > 0; }));
+  }
+  $('f-ritmos').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-ritmo]');
+    if (!b || b.disabled) return;
+    var peso = D.num($('f-peso').value);
+    var kcal = C.ajustePorRitmo(parseFloat(b.dataset.ritmo), peso);
+    if (!ok(kcal)) return;
+    setRadio('modo', kcal < 0 ? 'deficit' : 'superavit');
     $('f-ajuste').disabled = false;
-    $('f-ajuste').value = b.dataset.preset;
+    $('f-ajuste').value = String(Math.abs(kcal));
     guardarBorrador(actualizar());
   });
 
@@ -532,9 +642,18 @@
       }).join('');
     }
 
+    // Menores de 18: la edad no se guarda y se explica por qué.
+    var edadTxt = $('f-edad').value.trim();
+    var edadV = D.num(edadTxt);
+    var menor = $('f-edad-menor');
+    menor.hidden = !(edadTxt && ok(edadV) && edadV < D.LIMITES.edad.min);
+    menor.textContent = D.MENSAJE_MENOR;
+
+    renderRitmos(p);
     var hintProt = $('hint-prot');
+    var pesoProt = ok(p.peso) && ok(p.altura) ? C.pesoProteina(p) : p.peso;
     hintProt.textContent = ok(p.protGkg) && ok(p.peso)
-      ? fmtUp(p.protGkg * p.peso, 1) + ' g al día · rango 1,6–2,2'
+      ? fmtUp(p.protGkg * pesoProt, 1) + ' g al día' + (pesoProt !== p.peso ? ' (sobre ' + fmtUp(pesoProt, 1) + ' kg, el peso de IMC 25)' : '') + ' · rango 1,6–2,2'
       : 'Rango 1,6–2,2';
     hintProt.classList.toggle('is-off', ok(p.protGkg) && (p.protGkg < C.RANGOS.protGkg.min || p.protGkg > C.RANGOS.protGkg.max));
     $('hint-grasa').classList.toggle('is-off', ok(p.grasaPct) && (p.grasaPct < C.RANGOS.grasaPct.min || p.grasaPct > C.RANGOS.grasaPct.max));
@@ -569,6 +688,9 @@
     $('res-tdee').textContent = fmt(r.tdee, 0);
     $('res-imc').textContent = fmtUp(r.imc, 1);
     $('res-imc-cat').textContent = r.imcCat;
+    var ce = C.cinturaEstatura(p.cintura, p.altura);
+    $('res-cintura-wrap').hidden = !ce;
+    if (ce) { $('res-cintura').textContent = fmtUp(ce.ratio, 2); $('res-cintura-cat').textContent = ce.categoria; }
 
     $('res-avisos').innerHTML = r.avisos.map(function (a) {
       return '<li class="aviso aviso-' + a.nivel + '">' + esc(a.texto) + '</li>';
@@ -578,7 +700,7 @@
     renderFormula(p, r);
   }
 
-  var ETIQUETA_ESTADO = { ok: 'Bien', warn: 'Revisar', info: 'Ojo' };
+  var ETIQUETA_ESTADO = { ok: 'Bien', warn: 'Revisar', info: 'Ojo', bad: 'Peligro' };
   function renderGuias(p, r) {
     $('res-guias').innerHTML = C.chequeoGuias(p, r).map(function (g) {
       return '<li class="guia guia-' + g.estado + '">' +
@@ -616,8 +738,8 @@
           fmtUp(r.tmb, 2) + ' × ' + fmtUp(p.factor, 3) + ' = <b>' + fmtUp(r.tdee, 2) + '</b>'],
       ['Objetivo',
         fmtUp(r.tdee, 2) + ' ' + ajTxt + ' = <b>' + fmtUp(r.objetivo, 2) + ' kcal</b>'],
-      ['Proteína',
-        fmtUp(p.protGkg) + ' g/kg × ' + fmtUp(p.peso) + ' kg = <b>' + fmtUp(m.prot.g, 2) + ' g</b> × 4 = ' + fmtUp(m.prot.kcal, 2) + ' kcal'],
+      ['Proteína' + (r.proteinaAjustada ? ' · sobre el peso de IMC 25' : ''),
+        fmtUp(p.protGkg) + ' g/kg × ' + fmtUp(r.pesoProteina, 2) + ' kg = <b>' + fmtUp(m.prot.g, 2) + ' g</b> × 4 = ' + fmtUp(m.prot.kcal, 2) + ' kcal'],
       ['Grasa',
         fmtUp(r.objetivo, 2) + ' × ' + fmtUp(p.grasaPct, 1) + ' % = ' + fmtUp(m.grasa.kcal, 2) + ' kcal ÷ 9 = <b>' + fmtUp(m.grasa.g, 2) + ' g</b>'],
       ['Carbohidratos',
@@ -744,6 +866,8 @@
     calcSemana: calcSemana,
     opcionesPal: opcionesPal,
     DIAS_INFO: { corto: CORTO, largo: LARGO, hoy: HOY },
+    hoyDia: function () { return HOY; },
+    alCambiarDia: function (fn) { oyentesDia.push(fn); },
     activo: activo,
     setActivo: function (id) { state.activo = id; persist(); },
     /** Cambia campos de un perfil (p. ej. factor o peso) y guarda. Devuelve los valores anteriores para deshacer. */
@@ -769,6 +893,11 @@
     alMostrar: function (vista, fn) { alMostrar[vista] = fn; },
     arrancar: function () {
       mostrarVista();
+      mostrarAvisosInicio();
+      var copia = pintarRecordatorioCopia();
+      if (copia && vistaActual === 'perfil' && !$('bar-status').textContent) avisar('bad', copia);
+      revisarDia();
+      window.addEventListener('focus', revisarDia);
       S.alCambiarEstado(pintarSync);
       S.conectar({
         obtener: function () { return state; },
@@ -779,13 +908,40 @@
           renderTodo();
           oyentes.forEach(function (fn) { fn(); });
           if (alMostrar[vistaActual]) alMostrar[vistaActual]();
+          mostrarAvisosInicio();
         }
       });
       document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'hidden') S.vaciar();
+        else revisarDia();
       });
     }
   };
+
+  // ---------- «Hoy» que cambia solo ----------
+  var oyentesDia = []; // pantallas que guardan el día de hoy: fn(nuevo, viejo)
+  var timerDia = null;
+  /** Si cambió el día (la app quedó abierta pasada la medianoche o volvió del fondo), lo actualiza todo. */
+  function revisarDia() {
+    var nuevo = C.diaSemana(new Date());
+    if (nuevo !== HOY) {
+      var viejo = HOY;
+      HOY = nuevo;
+      if (diaPerfil === viejo) diaPerfil = nuevo;
+      oyentesDia.forEach(function (fn) { fn(nuevo, viejo); });
+      if (alMostrar[vistaActual]) alMostrar[vistaActual]();
+    }
+    clearTimeout(timerDia);
+    timerDia = setTimeout(revisarDia, C.msHastaMedianoche(new Date()) + 1000);
+  }
+
+  /** Cambios hechos al abrir (factores por debajo de 1,40): se avisan una vez y quedan guardados. */
+  function mostrarAvisosInicio() {
+    if (!avisosInicio.length) return;
+    var lista = avisosInicio.splice(0);
+    persist();
+    avisar('ok', 'Se ajustó el nivel de actividad.', lista);
+  }
 
   // ---------- Inicio ----------
   renderTodo();

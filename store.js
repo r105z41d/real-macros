@@ -24,6 +24,8 @@
 
   var KEY = 'macros-lobo:v1';
   var KEY_META = 'macros-lobo:sync';
+  // Fechas para recordar la copia de seguridad: { ultima, primerUso } ('AAAA-MM-DD'). Solo de este dispositivo.
+  var KEY_COPIA = 'macros-lobo:copia';
   var SECCIONES = ['perfiles', 'alimentos', 'recetas', 'dias', 'entreno', 'pesos'];
 
   /** La parte del estado que va en cada documento. */
@@ -269,6 +271,16 @@
       });
     }
 
+    function leerCopia() {
+      try {
+        var c = ls && JSON.parse(ls.getItem(KEY_COPIA) || 'null');
+        return c && typeof c === 'object' ? { ultima: c.ultima || null, primerUso: c.primerUso || null } : { ultima: null, primerUso: null };
+      } catch (e) { return { ultima: null, primerUso: null }; }
+    }
+    function guardarCopia(c) {
+      try { if (ls) ls.setItem(KEY_COPIA, JSON.stringify(c)); } catch (e) { /* sin almacenamiento */ }
+    }
+
     /** Sube ya lo pendiente (al ocultar la página, o en pruebas). */
     function vaciar() {
       clearTimeout(timer);
@@ -285,7 +297,9 @@
       vaciar: vaciar,
       estado: estado,
       alCambiarEstado: function (fn) { oyentesEstado.push(fn); },
-      aplicarSeccion: aplicarSeccion
+      aplicarSeccion: aplicarSeccion,
+      leerCopia: leerCopia,
+      guardarCopia: guardarCopia
     };
   }
 

@@ -9,6 +9,7 @@
 
   var editando = null;   // id de la receta abierta, 'nuevo', o null
   var ingredientes = []; // borrador de ingredientes mientras se edita: [{ ref, gramos }]
+  var pesoConfirmado = false; // la persona confirmó un peso de olla fuera de lo normal (< 30 % o > 400 %)
 
   function recetas() { return A.getState().recetas; }
   function alimentosPorId() { return C.indexar(A.getState().alimentos); }
@@ -67,6 +68,7 @@
     $('r-peso').value = r && r.pesoTotal ? A.fmtIn(r.pesoTotal, 1) : '';
     $('r-nota').value = r ? r.nota || '' : '';
     ingredientes = r ? r.ingredientes.map(function (i) { return { ref: i.ref, gramos: i.gramos }; }) : [];
+    pesoConfirmado = !!(r && r.pesoConfirmado);
     $('r-error').hidden = true;
     resetBorrar();
     form.hidden = false;
@@ -132,6 +134,7 @@
       nombre: $('r-nombre').value,
       ingredientes: ingredientes,
       pesoTotal: $('r-peso').value.trim(),
+      pesoConfirmado: pesoConfirmado,
       nota: $('r-nota').value
     };
   }
@@ -150,17 +153,27 @@
       '<span>Ingredientes: ' + A.fmt(t.pesoIngredientes, 0) + ' g' + (peso > 0 ? ' · lista: ' + A.fmt(peso, 0) + ' g' : '') + '</span>' +
       '<span><b>Por 100 g' + (peso > 0 ? ' de la preparación lista' : '') + ':</b> ' + A.fmt(p.kcal, 0) + ' kcal · P ' + A.fmtUp(p.prot, 1) + ' · G ' + A.fmtUp(p.grasa, 1) + ' · C ' + A.fmtUp(p.carbs, 1) + '</span>' +
       '</div>' +
+      (t.excede ? '<p class="aviso aviso-bad">Más de 950 kcal por 100 g no es posible (el aceite puro tiene 900): revisa el peso de la preparación lista.</p>' : '') +
       (t.faltan.length ? '<p class="aviso aviso-warn">Hay ingredientes que ya no están en tu lista de alimentos; suman 0.</p>' : '');
   }
-  $('r-peso').addEventListener('input', actualizarVista);
+  $('r-peso').addEventListener('input', function () {
+    pesoConfirmado = false; // un peso nuevo se vuelve a revisar
+    actualizarVista();
+  });
   form.addEventListener('keydown', function (e) { if (e.key === 'Escape' && e.target.id !== 'r-buscar') cerrar(); });
   $('btn-rec-cancel').addEventListener('click', cerrar);
 
-  form.addEventListener('submit', function (e) {
-    e.preventDefault();
+  function guardar() {
     var err = $('r-error');
     var v = D.validarReceta(borrador());
-    if (!v.ok) { err.textContent = v.error; err.hidden = false; return; }
+    if (!v.ok) {
+      // Peso de olla fuera de lo normal: se puede confirmar si de verdad pesa eso.
+      err.innerHTML = esc(v.error) + (v.confirmar ? ' <button type="button" class="btn" id="btn-r-confirmar">Sí, pesa eso</button>' : '');
+      err.hidden = false;
+      return;
+    }
+    var rev = C.revisarReceta(v.receta, alimentosPorId());
+    if (!rev.ok) { err.textContent = rev.error; err.hidden = false; return; }
     var r = v.receta;
     var lista = recetas();
     var repetida = lista.find(function (x) { return x.id !== r.id && A.normal(x.nombre) === A.normal(r.nombre); });
@@ -174,6 +187,12 @@
     A.persist();
     cerrar();
     A.avisar('ok', (idx >= 0 ? 'Actualizada' : 'Guardada') + ' la receta «' + r.nombre + '».');
+  }
+  form.addEventListener('submit', function (e) { e.preventDefault(); guardar(); });
+  $('r-error').addEventListener('click', function (e) {
+    if (e.target.id !== 'btn-r-confirmar') return;
+    pesoConfirmado = true;
+    guardar();
   });
 
   // ---------- Eliminar (dos pasos) ----------

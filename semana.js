@@ -9,7 +9,8 @@
 
   var CORTO = { lun: 'Lun', mar: 'Mar', mie: 'Mié', jue: 'Jue', vie: 'Vie', sab: 'Sáb', dom: 'Dom' };
   var LARGO = { lun: 'Lunes', mar: 'Martes', mie: 'Miércoles', jue: 'Jueves', vie: 'Viernes', sab: 'Sábado', dom: 'Domingo' };
-  var HOY = D.DIAS[(new Date().getDay() + 6) % 7];
+  var HOY = A.hoyDia();
+  A.alCambiarDia(function (nuevo) { HOY = nuevo; });
 
   var origen = null;     // día que se copia
   var destinos = {};     // día → true
@@ -109,6 +110,7 @@
     var ritmo = $('sem-ritmo');
     if (!t.promedio || !valido) {
       ritmo.textContent = valido ? 'Planea al menos un día para ver el promedio.' : 'Completa el perfil para comparar con su objetivo.';
+      $('sem-nota-7700').hidden = true;
       return;
     }
     // Balance de cada día planeado = lo que comes − lo que gastas ese día; su promedio se lleva a la semana.
@@ -126,6 +128,9 @@
     ritmo.innerHTML = inicio +
       (Math.abs(rs.kg) < 0.005 ? 'mantendrías el peso' : (rs.kg < 0 ? 'bajarías ' : 'subirías ') + '<b>' + A.fmtUp(Math.abs(rs.kg), 2) + ' kg por semana</b> (' + A.fmtUp(pct, 2) + ' % de tu peso)') +
       cierre + esc(guia);
+    var nota = $('sem-nota-7700');
+    nota.textContent = C.NOTA_7700; // 7.700 kcal por kg es una aproximación (Hall 2011)
+    nota.hidden = Math.abs(rs.kg) < 0.005;
   }
 
   // ---------- Copiar un día ----------

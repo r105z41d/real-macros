@@ -21,23 +21,48 @@
 
   var KCAL_POR_G = { prot: 4, carbs: 4, grasa: 9 };
 
+  // Nivel de actividad (PAL) de la FAO/OMS/UNU 2004, cap. 5: por debajo de 1,40 se vive, pero no es
+  // compatible con la salud a largo plazo; una persona de oficina sin ejercicio ronda 1,40–1,55, y una hora
+  // diaria de ejercicio moderado a vigoroso sube el nivel de 1,55 a 1,75.
   var FACTORES = [
-    { valor: 1.2, nombre: 'Sedentario', detalle: 'Poco o nada de ejercicio' },
-    { valor: 1.375, nombre: 'Ligero', detalle: 'Ejercicio 1–3 días por semana' },
-    { valor: 1.55, nombre: 'Moderado', detalle: 'Ejercicio 3–5 días por semana' },
-    { valor: 1.725, nombre: 'Muy activo', detalle: 'Ejercicio fuerte 6–7 días por semana' },
-    { valor: 1.9, nombre: 'Extremo', detalle: 'Doble sesión o trabajo físico pesado' }
+    { valor: 1.4, nombre: 'Sentado, sin ejercicio', detalle: 'Oficina o estudio y casi nada de actividad' },
+    { valor: 1.55, nombre: 'Sentado con algo de actividad', detalle: 'Caminas a diario o haces algo de ejercicio suave' },
+    { valor: 1.75, nombre: 'Activo', detalle: 'Una hora diaria de ejercicio moderado a vigoroso' },
+    { valor: 2.0, nombre: 'Muy activo', detalle: 'Trabajo físico pesado, o más de una hora de ejercicio intenso al día' }
   ];
 
-  // Rangos de referencia tomados de la nota de cálculo.
+  // Rangos de referencia: proteína 1,6–2,2 g/kg (Morton 2018) y grasa 20–35 % de las kcal (RIEN, Colombia;
+  // la OMS sugiere no pasar de 30 %).
   var RANGOS = {
     protGkg: { min: 1.6, max: 2.2 },
-    grasaPct: { min: 20, max: 30 }
+    grasaPct: { min: 20, max: 35 }
   };
+
+  // Condiciones de salud marcadas en el perfil: el plan se hace con el médico o el nutricionista.
+  var AVISO_CONDICION = {
+    embarazo: 'Embarazo o lactancia: las necesidades de energía y proteína suben, y estas fórmulas no se hicieron para esa etapa. ' +
+      'Haz el plan con tu médico o nutricionista y no hagas déficit sin su indicación.',
+    renal: 'Enfermedad renal crónica: la proteína va en 0,8 g/kg y no debe pasar de 1,3 (KDIGO 2024). Haz el plan con tu médico o nutricionista.',
+    diabetes: 'Diabetes con insulina o sulfonilureas: bajar calorías o carbohidratos puede causar hipoglucemias. ' +
+      'Haz el plan con tu médico o nutricionista antes de cambiar lo que comes.',
+    tca: 'Antecedentes de trastornos de la conducta alimentaria: contar calorías y pesarse puede hacer daño. ' +
+      'Haz el plan con tu médico, psicólogo o nutricionista.'
+  };
+  function condicionesDe(p) {
+    return (Array.isArray(p.condiciones) ? p.condiciones : []).filter(function (c, i, xs) {
+      return Object.prototype.hasOwnProperty.call(AVISO_CONDICION, c) && xs.indexOf(c) === i;
+    });
+  }
+
+  // Piso de calorías (guía AHA/ACC/TOS 2013): dietas de 1.200–1.500 kcal en mujeres y 1.500–1.800 en hombres;
+  // menos de 800 kcal al día solo con control médico (esas no se guardan).
+  var PISO_KCAL = { m: 1200, h: 1500, minimo: 800 };
 
   function esNum(n) {
     return typeof n === 'number' && isFinite(n);
   }
+  /** 1112.1 → "1.112" (miles con punto, como se escribe en Colombia). */
+  function miles(x) { return String(Math.round(x)).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
 
   /** Tasa metabólica basal (Mifflin-St Jeor). sexo: 'h' hombre, 'm' mujer. */
   function tmb(p) {
@@ -77,6 +102,27 @@
     return peso / (m * m);
   }
 
+  /**
+   * Peso sobre el que se calculan los g/kg de proteína. Con IMC de 30 o más, el peso total sobrestima la
+   * masa magra (140 kg × 2 g/kg = 280 g): se usa el peso de IMC 25 para esa estatura.
+   */
+  function pesoProteina(p) {
+    var i = imc(p.peso, p.altura);
+    if (!(i >= 30)) return p.peso;
+    var m = p.altura / 100;
+    return 25 * m * m;
+  }
+
+  /**
+   * Relación cintura/estatura con los cortes de NICE (NG246, 2025): menos de 0,5, sano; de 0,5 a 0,59,
+   * riesgo aumentado; 0,6 o más, riesgo alto. A diferencia del IMC, mira la grasa del abdomen.
+   */
+  function cinturaEstatura(cinturaCm, alturaCm) {
+    if (!esNum(cinturaCm) || !esNum(alturaCm) || alturaCm <= 0) return null;
+    var ratio = cinturaCm / alturaCm;
+    return { ratio: ratio, categoria: ratio < 0.5 ? 'sano' : ratio < 0.6 ? 'riesgo aumentado' : 'riesgo alto', sana: alturaCm / 2 };
+  }
+
   function imcCategoria(valor) {
     if (!esNum(valor)) return '';
     if (valor < 18.5) return 'Bajo peso';
@@ -106,15 +152,37 @@
     var ejercicio = porDia && esNum(dia.kcalEjercicio) ? dia.kcalEjercicio : 0;
     var d = porDia ? t * dia.palBase + ejercicio : tdee(t, p.factor);
     var o = objetivo(d, p.ajuste);
-    var m = macros(o, p.peso, p.protGkg, p.grasaPct);
+    var pesoProt = pesoProteina(p);
+    var m = macros(o, pesoProt, p.protGkg, p.grasaPct);
     var i = imc(p.peso, p.altura);
     var avisos = [];
+    if (pesoProt !== p.peso) {
+      avisos.push({
+        nivel: 'warn',
+        texto: 'Con IMC de 30 o más, la proteína se calcula sobre ' + String(Math.round(pesoProt * 10) / 10).replace('.', ',') +
+          ' kg (el peso de IMC 25 para tu estatura), no sobre tu peso total: así no se pasa de lo que tu músculo usa.'
+      });
+    }
 
-    if (p.protGkg < RANGOS.protGkg.min || p.protGkg > RANGOS.protGkg.max) {
-      avisos.push({ nivel: 'warn', texto: 'La proteína está fuera del rango 1,6–2,2 g/kg de tu nota.' });
+    var renal = condicionesDe(p).indexOf('renal') >= 0; // con enfermedad renal la proteína va en 0,8 g/kg
+    if (!renal && (p.protGkg < RANGOS.protGkg.min || p.protGkg > RANGOS.protGkg.max)) {
+      avisos.push({ nivel: 'warn', texto: 'La proteína está fuera del rango 1,6–2,2 g/kg que recomiendan las guías para quien entrena.' });
     }
     if (p.grasaPct < RANGOS.grasaPct.min || p.grasaPct > RANGOS.grasaPct.max) {
-      avisos.push({ nivel: 'warn', texto: 'La grasa está fuera del rango 20–30 % de tu nota.' });
+      avisos.push({ nivel: 'warn', texto: 'La grasa está fuera del rango 20–35 % de las kcal que recomienda la RIEN (Colombia).' });
+    }
+    condicionesDe(p).forEach(function (c) {
+      avisos.push({ nivel: c === 'embarazo' && p.ajuste < 0 ? 'bad' : 'warn', texto: AVISO_CONDICION[c] });
+    });
+    var piso = PISO_KCAL[p.sexo === 'm' ? 'm' : 'h'];
+    if (o < PISO_KCAL.minimo) {
+      avisos.push({ nivel: 'bad', texto: 'Objetivo de ' + miles(o) + ' kcal: menos de 800 kcal al día solo se hace con control médico. No se guarda; baja el déficit.' });
+    } else if (o < piso) {
+      avisos.push({
+        nivel: 'bad',
+        texto: 'Objetivo de ' + miles(o) + ' kcal: por debajo de ' + (p.sexo === 'm' ? '1.200 kcal, el mínimo de las guías para mujeres' : '1.500 kcal, el mínimo de las guías para hombres') +
+          ' sin control médico. Baja el déficit.'
+      });
     }
     if (m.carbs.kcal < 0) {
       avisos.push({ nivel: 'bad', texto: 'Proteína + grasa superan las calorías objetivo: los carbohidratos quedan negativos. Baja la proteína o la grasa, o el déficit.' });
@@ -132,6 +200,8 @@
       tmb: t,
       tdee: d,
       objetivo: o,
+      pesoProteina: pesoProt,
+      proteinaAjustada: pesoProt !== p.peso,
       imc: i,
       imcCat: imcCategoria(i),
       macros: m,
@@ -219,12 +289,28 @@
     });
     var total = sumar(partes);
     var peso = receta.pesoTotal > 0 ? receta.pesoTotal : pesoIng;
+    var por100 = peso > 0 ? escalar(total, 100 / peso) : escalar(CERO, 0);
     return {
       total: total,
       pesoIngredientes: pesoIng,
       peso: peso,
-      por100: peso > 0 ? escalar(total, 100 / peso) : escalar(CERO, 0),
+      por100: por100,
+      excede: por100.kcal > KCAL_MAX_100G, // imposible: casi siempre el peso de la olla mal escrito
       faltan: faltan
+    };
+  }
+
+  // Ningún alimento pasa de ~900 kcal por 100 g (el aceite puro); el mismo tope que los alimentos.
+  var KCAL_MAX_100G = 950;
+
+  /** ¿Se puede guardar la receta? No, si da más de 950 kcal por 100 g. Devuelve { ok, error, por100 }. */
+  function revisarReceta(receta, alimentosPorId) {
+    var t = totalReceta(receta, alimentosPorId);
+    if (!t.excede) return { ok: true, por100: t.por100 };
+    return {
+      ok: false, por100: t.por100,
+      error: 'Con una olla de ' + (t.peso < 100 ? String(Math.round(t.peso * 100) / 100).replace('.', ',') : miles(t.peso)) + ' g, la receta daría ' + miles(t.por100.kcal) + ' kcal por 100 g, y más de 950 kcal por 100 g no es posible ' +
+        '(el aceite puro tiene 900). Revisa el peso de la preparación lista.'
     };
   }
 
@@ -408,6 +494,25 @@
     return { kg: kg, pct: (kg / peso) * 100 };
   }
 
+  // Junto al ritmo semanal: la regla de 7.700 kcal por kg no cuenta que el gasto baja al perder peso.
+  var NOTA_7700 = 'El cálculo usa 7.700 kcal por kg, una aproximación que no cuenta que el gasto baja a medida que cambia el peso: ' +
+    'con las semanas, el peso cambia más despacio que lo calculado (Hall y col., 2011). Corrígelo con la báscula en la pestaña Peso.';
+
+  /** Desde los 60 años, los MET del Compendio de adultos (19 a 59 años) pueden no ajustarse. */
+  function avisoEdadEjercicio(edad) {
+    if (!esNum(edad) || edad < 60) return null;
+    return 'Desde los 60 años, el gasto del ejercicio puede no ajustarse: los MET de este catálogo son del Compendio de adultos, ' +
+      'hecho con personas de 19 a 59 años, y para mayores hay un compendio aparte. Confírmalo con tus pesajes.';
+  }
+
+  // Botones de ritmo, en % del peso por semana: bajar 0,25–0,75 % (Helms 2014: 0,5–1 %) y subir 0,25–0,5 % (Iraki 2019).
+  var RITMOS = [-0.25, -0.5, -0.75, 0.25, 0.5];
+  /** kcal diarias para cambiar `pct` % del peso por semana (−0,5 = bajar 0,5 %). Al revés que ritmoSemanal. */
+  function ajustePorRitmo(pct, peso) {
+    if (!esNum(peso) || !esNum(pct)) return NaN;
+    return Math.round((pct / 100) * peso * KCAL_POR_KG / 7);
+  }
+
   // ---------- Ejercicio de cada día ----------
   // entreno = { palBase, dias: { lun: [{ nombre, met, minutos, nota, rounds? }], ... } }
   // rounds (opcional) = { n, min, descanso, ejercicios: [{ nombre, codigo, met, metTope, reps, tope } | null, ...] }:
@@ -560,9 +665,155 @@
     return res;
   }
 
+  /**
+   * ¿Se puede guardar este perfil? No, si su objetivo baja de 800 kcal (en modo «ejercicio», el día
+   * más bajo de la semana). Un perfil incompleto sí se guarda. Devuelve { ok, minimo, dia, error }.
+   */
+  function revisarGuardado(p, entreno) {
+    var dias = p.modo === 'ejercicio' ? DIAS_SEMANA : [null];
+    var minimo = Infinity;
+    var dia = null;
+    dias.forEach(function (d) {
+      var r = d ? calcPerfilDia(p, entreno, d) : calcPerfil(p);
+      if (r.valido && r.objetivo < minimo) { minimo = r.objetivo; dia = d; }
+    });
+    if (!(minimo < PISO_KCAL.minimo)) return { ok: true, minimo: isFinite(minimo) ? minimo : null, dia: dia };
+    return {
+      ok: false, minimo: minimo, dia: dia,
+      error: 'No se guardó: con estos datos el objetivo queda en ' + miles(minimo) + ' kcal' + (dia ? ' (el día más bajo de la semana)' : '') +
+        ', y menos de 800 kcal al día solo se usa con control médico. Baja el déficit o revisa los datos.'
+    };
+  }
+
   /** Mantenimiento real: lo que comes en promedio menos lo que explica el cambio de peso. */
   function tdeeReal(ingestaPromedio, kgSemana) {
     return ingestaPromedio - (kgSemana * KCAL_POR_KG) / 7;
+  }
+
+  /**
+   * Peso para el perfil: el promedio de los pesajes de los últimos `dias` días (contados desde el último),
+   * redondeado a 0,1 kg. Un solo pesaje sube o baja con el agua, la sal y la comida del día anterior.
+   * Devuelve { kg, n, desde, hasta } o null.
+   */
+  function pesoReciente(registros, dias) {
+    dias = dias || 7;
+    var pts = (registros || []).filter(function (r) { return isFinite(diaNum(r.fecha)) && esNum(r.kg); });
+    if (!pts.length) return null;
+    var fin = Math.max.apply(null, pts.map(function (r) { return diaNum(r.fecha); }));
+    pts = pts.filter(function (r) { return diaNum(r.fecha) > fin - dias; });
+    var prom = pts.reduce(function (s, r) { return s + r.kg; }, 0) / pts.length;
+    var desde = Math.min.apply(null, pts.map(function (r) { return diaNum(r.fecha); }));
+    return { kg: Math.round(prom * 10) / 10, n: pts.length, desde: fechaDeNum(desde), hasta: fechaDeNum(fin) };
+  }
+
+  // Calibración con la báscula: 3 semanas de pesajes (6 o más), sin las 2 primeras semanas tras un cambio
+  // de dieta o al empezar creatina (el peso cambia por agua: glucógeno, sal, creatina).
+  var CALIB = { dias: 21, pesajes: 6, saltar: 14, ventana: 28 };
+  var NOMBRE_DIA = { lun: 'lunes', mar: 'martes', mie: 'miércoles', jue: 'jueves', vie: 'viernes', sab: 'sábado', dom: 'domingo' };
+  function enumerar(xs) { return xs.length > 1 ? xs.slice(0, -1).join(', ') + ' y ' + xs[xs.length - 1] : xs.join(''); }
+  function fechaCorta(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+    var MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+    return m ? Number(m[3]) + ' de ' + MES[Number(m[2]) - 1] : iso;
+  }
+
+  /**
+   * ¿Se puede estimar el mantenimiento real? o = { registros, plan (de totalesSemana), cambio: fecha de un cambio
+   * de dieta o de empezar creatina (opcional), excluidas: lunes de las semanas en que no se siguió el plan }.
+   * Devuelve { listo, motivos[] (lo que falta, en texto), faltanDias[], tendencia, n, desde, ingesta, real }.
+   */
+  function calibrar(o) {
+    var motivos = [];
+    var plan = o.plan || { porDia: {} };
+    var faltanDias = DIAS_SEMANA.filter(function (d) { return !(plan.porDia && plan.porDia[d] && plan.porDia[d].lineas); });
+    if (faltanDias.length === 7) {
+      motivos.push('Planea tus 7 días en la pestaña Semana: el mantenimiento real se calcula con lo que comes.');
+    } else if (faltanDias.length) {
+      motivos.push('Faltan ' + enumerar(faltanDias.map(function (d) { return NOMBRE_DIA[d]; })) + ' en tu plan de la Semana: ' +
+        'sin ' + (faltanDias.length === 1 ? 'ese día' : 'esos días') + ', el promedio no es lo que comes en la semana.');
+    }
+    var todos = (o.registros || []).filter(function (r) { return isFinite(diaNum(r.fecha)) && esNum(r.kg); });
+    var ultimo = todos.length ? Math.max.apply(null, todos.map(function (r) { return diaNum(r.fecha); })) : -Infinity;
+    var desdeNum = -Infinity;
+    var cambio = o.cambio && isFinite(diaNum(o.cambio)) ? o.cambio : null;
+    if (cambio) {
+      desdeNum = diaNum(cambio) + CALIB.saltar;
+      if (ultimo - diaNum(cambio) < CALIB.saltar + CALIB.dias) {
+        motivos.push('Empezaste un cambio el ' + fechaCorta(cambio) + ': los primeros 14 días el peso cambia por agua (glucógeno, sal o creatina) ' +
+          'y no dice nada de tu gasto, así que se cuentan los pesajes desde el ' + fechaCorta(fechaDeNum(desdeNum)) + '.');
+      }
+    }
+    var excluidas = Array.isArray(o.excluidas) ? o.excluidas : [];
+    var regs = todos.filter(function (r) { return diaNum(r.fecha) >= desdeNum && excluidas.indexOf(lunesDe(r.fecha)) < 0; });
+    var t = tendenciaPeso(regs, CALIB.ventana);
+    var n = t ? t.n : 0;
+    var span = t ? t.spanDias : 0;
+    if (n < CALIB.pesajes) motivos.push('Hacen falta 6 pesajes o más en las últimas 4 semanas (van ' + n + '): pésate en ayunas 3 o más veces por semana.');
+    if (span < CALIB.dias) motivos.push('Hacen falta 21 días de pesajes (van ' + span + ').');
+    var listo = motivos.length === 0 && t && t.kgSemana !== null;
+    return {
+      listo: !!listo,
+      motivos: motivos,
+      faltanDias: faltanDias,
+      tendencia: t,
+      n: n,
+      desde: t ? t.desde : null,
+      ingesta: plan.promedio ? plan.promedio.kcal : null,
+      real: listo ? tdeeReal(plan.promedio.kcal, t.kgSemana) : null
+    };
+  }
+
+  // ---------- «Hoy» y copia de seguridad ----------
+  /** Día de la semana ('lun'…'dom') de una fecha, en la hora local. */
+  function diaSemana(fecha) { return DIAS_SEMANA[(fecha.getDay() + 6) % 7]; }
+  /** Milisegundos que faltan para la próxima medianoche local. */
+  function msHastaMedianoche(fecha) {
+    var m = new Date(fecha.getFullYear(), fecha.getMonth(), fecha.getDate() + 1, 0, 0, 0, 0);
+    return m - fecha;
+  }
+  /** 'AAAA-MM-DD' en la hora local. */
+  function fechaLocal(fecha) {
+    return fecha.getFullYear() + '-' + String(fecha.getMonth() + 1).padStart(2, '0') + '-' + String(fecha.getDate()).padStart(2, '0');
+  }
+  /** ¿Toca recordar la copia? Sí, a los 30 días o más desde la última copia (o desde el primer uso). */
+  function necesitaCopia(desde, hoy, dias) {
+    if (!desde || !isFinite(diaNum(desde)) || !isFinite(diaNum(hoy))) return false;
+    return diaNum(hoy) - diaNum(desde) >= (dias || 30);
+  }
+
+  // ---------- Fibra (OMS 2023: 25 g o más al día) ----------
+  var META_FIBRA = 25;
+  /**
+   * Fibra de un día: suma la de cada alimento (y la de los ingredientes de cada receta, en proporción).
+   * Devuelve { g, sinDato: líneas con algún alimento sin dato de fibra }.
+   */
+  function fibraDia(items, alimentosPorId, recetasPorId) {
+    var g = 0;
+    var sinDato = 0;
+    function deAlimento(a, gramos) {
+      if (!a || !esNum(a.fibra)) return false;
+      g += a.base > 0 ? a.fibra * gramos / a.base : 0;
+      return true;
+    }
+    (items || []).forEach(function (it) {
+      if (it.tipo === 'receta') {
+        var r = recetasPorId[it.ref];
+        if (!r) return;
+        var peso = totalReceta(r, alimentosPorId).peso;
+        var f = peso > 0 ? it.gramos / peso : 0;
+        var falta = false;
+        r.ingredientes.forEach(function (ing) { if (!deAlimento(alimentosPorId[ing.ref], ing.gramos * f)) falta = true; });
+        if (falta) sinDato += 1;
+      } else if (alimentosPorId[it.ref] && !deAlimento(alimentosPorId[it.ref], it.gramos)) {
+        sinDato += 1;
+      }
+    });
+    return { g: g, sinDato: sinDato };
+  }
+  /** Aviso si el día queda bajo la meta de fibra, o null. */
+  function avisoFibra(g) {
+    if (!esNum(g) || g >= META_FIBRA) return null;
+    return miles(g) + ' g de fibra: la OMS recomienda 25 g o más al día. Suma verduras, frutas, legumbres o cereales integrales.';
   }
 
   // ---------- Chequeo contra guías de nutrición ----------
@@ -572,7 +823,12 @@
     amdr: 'Rangos AMDR, Institute of Medicine',
     acsm: 'Posición conjunta ACSM/AND/DC 2016',
     helms: 'Helms y col., JISSN 2014',
-    fao: 'FAO/OMS/UNU 2004, cap. 5'
+    fao: 'FAO/OMS/UNU 2004, cap. 5',
+    aha: 'Guía AHA/ACC/TOS 2013 para el sobrepeso y la obesidad',
+    iraki: 'Iraki y col., Sports 2019',
+    kdigo: 'Guía KDIGO 2024 de enfermedad renal crónica',
+    nice: 'NICE NG246 (2025), sobrepeso y obesidad',
+    rien: 'RIEN, Resolución 3803 de 2016 (Minsalud); OMS 2023'
   };
 
   /**
@@ -586,27 +842,52 @@
     function n1(x) { return (Math.round(x * 10) / 10).toString().replace('.', ','); }
     function n2(x) { return (Math.round(x * 100) / 100).toString().replace('.', ','); }
 
+    var mujer = p.sexo === 'm';
+    var piso = PISO_KCAL[mujer ? 'm' : 'h'];
+    lista.push({
+      id: 'piso', titulo: 'Calorías mínimas', valor: miles(r.objetivo) + ' kcal',
+      guia: (mujer ? '1.200' : '1.500') + ' kcal o más sin control médico',
+      estado: r.objetivo < piso ? 'bad' : 'ok',
+      nota: r.objetivo < PISO_KCAL.minimo ? 'Menos de 800 kcal al día solo se hace con control médico: este objetivo no se guarda.'
+        : r.objetivo < piso ? 'Por debajo del mínimo de las guías para ' + (mujer ? 'mujeres' : 'hombres') + ': baja el déficit.'
+          : 'Por encima del mínimo de las guías.',
+      fuente: FUENTES.aha
+    });
+
     lista.push({
       id: 'tmb', titulo: 'Fórmula de la TMB', valor: 'Mifflin-St Jeor', guia: 'La más precisa de las ecuaciones comunes',
       estado: 'ok', nota: 'Aun así puede errar ±10 % en una persona concreta.', fuente: FUENTES.msj
     });
 
     var pg = p.protGkg;
-    lista.push({
-      id: 'prot', titulo: 'Proteína', valor: n1(pg) + ' g/kg', guia: '1,6–2,2 g/kg',
-      estado: pg < 1.4 ? 'warn' : pg <= 2.2 ? 'ok' : 'info',
-      nota: pg < 1.4 ? 'Por debajo de 1,4 g/kg, el mínimo que recomienda la ISSN para quien entrena.'
-        : pg <= 2.2 ? 'Dentro del rango con el que se maximiza la ganancia o conservación de músculo.'
-          : 'Por encima de 2,2 g/kg no suma músculo; en déficit puede ayudar a conservarlo (hasta 2,3–3,1 g/kg de masa magra).',
-      fuente: FUENTES.morton
-    });
+    if (condicionesDe(p).indexOf('renal') >= 0) {
+      lista.push({
+        id: 'prot', titulo: 'Proteína', valor: n1(pg) + ' g/kg', guia: '0,8 g/kg con enfermedad renal; no más de 1,3',
+        estado: pg > 1.3 ? 'bad' : pg > 0.8 ? 'warn' : 'ok',
+        nota: pg > 1.3 ? 'Más de 1,3 g/kg puede acelerar el daño del riñón: bájala y revísala con tu médico.'
+          : pg > 0.8 ? 'Por encima de 0,8 g/kg: confírmalo con tu médico o nutricionista.'
+            : 'Lo que recomienda la guía para la enfermedad renal en estadios 3 a 5.',
+        fuente: FUENTES.kdigo
+      });
+    } else {
+      lista.push({
+        id: 'prot', titulo: 'Proteína', valor: n1(pg) + ' g/kg', guia: '1,6–2,2 g/kg',
+        estado: pg < 1.6 ? 'warn' : pg <= 2.2 ? 'ok' : 'info',
+        nota: pg < 1.6 ? 'Por debajo de 1,6 g/kg: con entrenamiento de fuerza, la ganancia o conservación de músculo se maximiza desde 1,6.'
+          : pg <= 2.2 ? 'Dentro del rango con el que se maximiza la ganancia o conservación de músculo.'
+            : 'Por encima de 2,2 g/kg no suma músculo; en déficit puede ayudar a conservarlo (hasta 2,3–3,1 g/kg de masa magra).',
+        fuente: FUENTES.morton
+      });
+    }
 
     var gp = m.grasa.pct;
     lista.push({
-      id: 'grasa', titulo: 'Grasa', valor: n1(gp) + ' % · ' + n1(m.grasa.g / p.peso) + ' g/kg', guia: '20–35 % de las kcal',
+      id: 'grasa', titulo: 'Grasa', valor: n1(gp) + ' % · ' + n1(m.grasa.g / p.peso) + ' g/kg', guia: '20–35 % de las kcal (RIEN); la OMS, hasta 30 %',
       estado: gp >= 20 && gp <= 35 ? 'ok' : 'warn',
-      nota: gp < 20 ? 'Menos del 20 % puede afectar hormonas y absorción de vitaminas.' : gp > 35 ? 'Más del 35 % deja poco espacio para carbohidratos.' : 'Dentro del rango.',
-      fuente: FUENTES.amdr
+      nota: gp < 20 ? 'Menos del 20 % puede afectar hormonas y absorción de vitaminas.'
+        : gp > 35 ? 'Más del 35 % deja poco espacio para carbohidratos.'
+          : 'Dentro del rango de la RIEN. La OMS sugiere no pasar de 30 % y que la grasa saturada quede por debajo del 10 % de las kcal.',
+      fuente: FUENTES.rien
     });
 
     var cgk = m.carbs.g / p.peso;
@@ -624,15 +905,30 @@
     lista.push({
       id: 'ritmo', titulo: 'Ritmo esperado',
       valor: p.ajuste === 0 ? 'mantener' : (rs.kg < 0 ? '−' : '+') + n2(Math.abs(rs.kg)) + ' kg/sem (' + n2(pct) + ' %)',
-      guia: 'Bajar 0,5–1 % del peso por semana',
-      estado: p.ajuste >= 0 ? 'info' : pct > 1 ? 'warn' : 'ok',
-      nota: p.ajuste > 0 ? 'Superávit: el peso debería subir.'
+      guia: 'Bajar 0,5–1 % · subir 0,25–0,5 % del peso por semana',
+      estado: p.ajuste > 0 ? (pct > 0.5 ? 'info' : 'ok') : p.ajuste === 0 ? 'ok' : pct > 1 ? 'warn' : 'ok',
+      nota: p.ajuste > 0
+        ? (pct > 0.5 ? 'Más rápido que el 0,25–0,5 % por semana que recomienda la guía para ganar músculo: se gana más grasa.'
+          : 'Superávit dentro del 0,25–0,5 % por semana: el peso sube despacio, con más músculo que grasa.')
         : p.ajuste === 0 ? 'Mantenimiento.'
           : pct > 1 ? 'Más rápido que 1 % por semana: más riesgo de perder músculo.'
             : pct < 0.5 ? 'Más lento que 0,5 % por semana: conservador, protege el músculo pero tarda más.'
               : 'Dentro del rango que mejor conserva el músculo.',
-      fuente: FUENTES.helms
+      fuente: p.ajuste > 0 ? FUENTES.iraki : FUENTES.helms
     });
+
+    var ce = cinturaEstatura(p.cintura, p.altura);
+    if (ce) {
+      lista.push({
+        id: 'cintura', titulo: 'Cintura / estatura', valor: n2(ce.ratio) + ' · ' + ce.categoria,
+        guia: 'Menos de 0,5 (cintura menor de ' + n1(ce.sana) + ' cm)',
+        estado: ce.ratio < 0.5 ? 'ok' : ce.ratio < 0.6 ? 'warn' : 'bad',
+        nota: ce.ratio < 0.5 ? 'Grasa abdominal en rango sano. El IMC no distingue músculo de grasa; la cintura sí ayuda.'
+          : ce.ratio < 0.6 ? 'Riesgo aumentado para la salud: bajar la cintura importa más que el número de la báscula.'
+            : 'Riesgo alto para la salud: conviene revisarlo con tu médico.',
+        fuente: FUENTES.nice
+      });
+    }
 
     var margen = r.tdee * 0.1;
     var aj = Math.abs(p.ajuste);
@@ -659,6 +955,8 @@
     MET_SENTADO: MET_SENTADO,
     KCAL_POR_KG: KCAL_POR_KG,
     FUENTES: FUENTES,
+    PISO_KCAL: PISO_KCAL,
+    revisarGuardado: revisarGuardado,
     kcalActividad: kcalActividad,
     sesionRounds: sesionRounds,
     sesionBloques: sesionBloques,
@@ -672,8 +970,17 @@
     promediosSemanales: promediosSemanales,
     tendenciaPeso: tendenciaPeso,
     tdeeReal: tdeeReal,
+    pesoReciente: pesoReciente,
+    calibrar: calibrar,
+    CALIB: CALIB,
+    fechaDeNum: fechaDeNum,
     factorEquivalente: factorEquivalente,
     ritmoSemanal: ritmoSemanal,
+    RITMOS: RITMOS,
+    NOTA_7700: NOTA_7700,
+    avisoEdadEjercicio: avisoEdadEjercicio,
+    ajustePorRitmo: ajustePorRitmo,
+    pesoProteina: pesoProteina,
     chequeoGuias: chequeoGuias,
     tmb: tmb,
     tdee: tdee,
@@ -681,11 +988,21 @@
     macros: macros,
     imc: imc,
     imcCategoria: imcCategoria,
+    cinturaEstatura: cinturaEstatura,
+    diaSemana: diaSemana,
+    msHastaMedianoche: msHastaMedianoche,
+    fechaLocal: fechaLocal,
+    necesitaCopia: necesitaCopia,
+    META_FIBRA: META_FIBRA,
+    fibraDia: fibraDia,
+    avisoFibra: avisoFibra,
     calcPerfil: calcPerfil,
     porcion: porcion,
     revisarAlimento: revisarAlimento,
     indexar: indexar,
     totalReceta: totalReceta,
+    revisarReceta: revisarReceta,
+    KCAL_MAX_100G: KCAL_MAX_100G,
     itemDia: itemDia,
     totalDia: totalDia,
     totalesSemana: totalesSemana,

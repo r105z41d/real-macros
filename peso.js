@@ -31,7 +31,7 @@
     if (!$('p-fecha').value) $('p-fecha').value = hoyLocal();
     var lista = pesosDe(p);
     renderTendencia(p, lista);
-    renderSemanas(lista);
+    renderSemanas(p, lista);
     renderLista(lista);
   }
 
@@ -51,7 +51,7 @@
     var t = C.tendenciaPeso(lista, 28);
     if (!t) {
       $('peso-cifras').innerHTML = '';
-      $('peso-calib').innerHTML = '<p class="hint">Anota tu primer peso para empezar. Con 4 pesajes en 2 semanas o más, aquí verás tu tendencia y tu mantenimiento real.</p>';
+      $('peso-calib').innerHTML = '<p class="hint">Anota tu primer peso para empezar. Con 4 pesajes en 2 semanas verás tu tendencia; con 3 semanas de pesajes y los 7 días planeados, tu mantenimiento real.</p>';
       return;
     }
     var pct = t.kgSemana !== null && A.ok(p.peso) ? (t.kgSemana / t.ultimo) * 100 : null;
@@ -62,69 +62,82 @@
       cifra(String(t.n), t.n === 1 ? 'pesaje' : 'pesajes', 'en ' + t.spanDias + ' días (últimas 4 semanas)');
 
     var html = '';
-    // Actualizar el peso del perfil
-    if (A.ok(p.peso) && Math.abs(t.ultimo - p.peso) >= 0.1) {
-      html += '<div class="comparar"><p>El perfil dice ' + A.fmtUp(p.peso, 1) + ' kg y tu último pesaje es ' + A.fmtUp(t.ultimo, 1) + ' kg. ' +
-        'Al cambiar el peso cambian la TMB y la proteína.</p>' +
-        '<button type="button" class="btn" id="btn-usar-peso" data-kg="' + t.ultimo + '">Usar ' + A.fmtUp(t.ultimo, 1) + ' kg en el perfil</button></div>';
+    // Actualizar el peso del perfil con el promedio de los últimos 7 días (un pesaje solo sube o baja con el agua).
+    var reciente = C.pesoReciente(lista, 7);
+    if (A.ok(p.peso) && reciente && Math.abs(reciente.kg - p.peso) >= 0.1) {
+      html += '<div class="comparar"><p>El perfil dice ' + A.fmtUp(p.peso, 1) + ' kg y tu promedio de los últimos 7 días es ' + A.fmtUp(reciente.kg, 1) + ' kg (' +
+        reciente.n + (reciente.n === 1 ? ' pesaje' : ' pesajes') + '). Al cambiar el peso cambian la TMB y la proteína.</p>' +
+        '<button type="button" class="btn" id="btn-usar-peso" data-kg="' + reciente.kg + '">Usar ' + A.fmtUp(reciente.kg, 1) + ' kg en el perfil</button></div>';
     }
-    // Mantenimiento real
-    if (!t.suficiente) {
-      var faltan = [];
-      if (t.n < 4) faltan.push((4 - t.n) + ' pesaje(s) más');
-      if (t.spanDias < 14) faltan.push((14 - t.spanDias) + ' día(s) más de registro');
-      html += '<p class="hint">Para estimar tu mantenimiento real faltan ' + esc(faltan.join(' y ')) + ' (mínimo 4 pesajes en 14 días).</p>';
-    } else {
-      html += calibracion(p, t);
-    }
+    html += calibracion(p, lista);
     $('peso-calib').innerHTML = html;
   }
 
-  /** Mantenimiento real = lo que comes en promedio − el cambio de peso convertido a kcal. */
-  function calibracion(p, t) {
+  /** Mantenimiento real = lo que comes en promedio − el cambio de peso convertido a kcal (C.calibrar). */
+  function calibracion(p, lista) {
     var s = A.getState();
     var semana = C.totalesSemana(s.dias[p.id] || {}, C.indexar(s.alimentos), C.indexar(s.recetas));
-    if (!semana.promedio) {
-      return '<p class="hint">Planea tus días en la pestaña Semana: el mantenimiento real se calcula con lo que comes en promedio.</p>';
+    var c = C.calibrar({ registros: lista, plan: semana, cambio: p.cambioDieta, excluidas: p.semanasSinPlan });
+    var cambio = '<div class="calib-cambio">' + (p.cambioDieta
+      ? '<p class="hint">Marcaste un cambio (dieta nueva o creatina) el ' + esc(fmtFecha.format(aFecha(p.cambioDieta))) + ': no cuentan los 14 días siguientes. ' +
+        '<button type="button" class="link-btn" id="btn-cambio-quitar">Quitar</button></p>'
+      : '<label class="lbl" for="p-cambio">¿Empezaste una dieta nueva o creatina? El peso cambia por agua las 2 primeras semanas.</label>' +
+        '<span class="calib-cambio-fila"><input id="p-cambio" type="date"> <button type="button" class="btn" id="btn-cambio">Marcar la fecha</button></span>') +
+      '</div>';
+    var nota = '<p class="hint">Supone que comiste lo planeado. Si una semana no lo seguiste, márcala en «Promedio por semana» y no cuenta.</p>';
+    if (!c.listo) {
+      return '<div class="comparar"><p><b>Para estimar tu mantenimiento real falta:</b></p><ul class="calib-faltan">' +
+        c.motivos.map(function (m) { return '<li>' + esc(m) + '</li>'; }).join('') + '</ul>' + cambio + nota + '</div>';
     }
     // Con «según mi ejercicio» el gasto cambia cada día: se compara con el promedio de la semana.
     var porDia = p.modo === 'ejercicio';
     var sem = A.calcSemana(p);
     var r = sem.porDia.lun;
-    if (!r.valido || !sem.promedio) return '<p class="hint">Completa el perfil para comparar con su gasto.</p>';
+    if (!r.valido || !sem.promedio) return '<p class="hint">Completa el perfil para comparar con su gasto.</p>' + cambio;
+    var t = c.tendencia;
     var gasto = porDia ? sem.promedio.tdee : r.tdee;
-    var real = C.tdeeReal(semana.promedio.kcal, t.kgSemana);
+    var real = c.real;
     var factor = real / r.tmb;
     // El ejercicio anotado se deja igual: lo que se ajusta es la base del resto del día.
     var pal = (real - (porDia ? sem.promedio.kcalEjercicio : 0)) / r.tmb;
     var dif = Math.abs(real - gasto) >= 50;
+    var MIN = D.LIMITES.factor.min; // 1,40: la FAO no lo considera sano a largo plazo por debajo
     var html = '<div class="comparar">' +
-      '<p>Comiendo en promedio <b>' + A.fmt(semana.promedio.kcal, 0) + ' kcal</b> (tu plan de la semana, ' + semana.diasConPlan +
-      (semana.diasConPlan === 1 ? ' día' : ' días') + ') y con una tendencia de <b>' + (t.kgSemana < 0 ? '−' : '+') + A.fmtUp(Math.abs(t.kgSemana), 2) +
-      ' kg por semana</b>, tu mantenimiento real es de unas <b>' + A.fmt(real, 0) + ' kcal</b>' +
+      '<p>Comiendo en promedio <b>' + A.fmt(c.ingesta, 0) + ' kcal</b> (tu plan de los 7 días) y con una tendencia de <b>' + (t.kgSemana < 0 ? '−' : '+') +
+      A.fmtUp(Math.abs(t.kgSemana), 2) + ' kg por semana</b> (' + c.n + ' pesajes desde el ' + esc(fmtFecha.format(aFecha(c.desde))) +
+      '), tu mantenimiento real es de unas <b>' + A.fmt(real, 0) + ' kcal</b>' +
       (porDia ? '.</p>' : ', o sea un factor de <b>×' + A.fmtUp(factor, 3) + '</b>.</p>') +
       '<p>' + (porDia
         ? 'Tu perfil calcula en promedio ' + A.fmt(gasto, 0) + ' kcal al día (base ×' + A.fmtUp(A.entrenoDe(p).palBase, 2) + ' + tu ejercicio): '
         : 'Tu perfil usa ×' + A.fmtUp(p.factor, 3) + ' (' + A.fmt(gasto, 0) + ' kcal): ') +
       (!dif ? 'coinciden.' : real < gasto ? 'gastas unas ' + A.fmt(gasto - real, 0) + ' kcal menos de lo que dice el perfil.' : 'gastas unas ' + A.fmt(real - gasto, 0) + ' kcal más de lo que dice el perfil.') + '</p>';
-    if (dif && !porDia && factor >= 1 && factor <= 2.5) {
+    if (dif && !porDia && factor >= MIN && factor <= 2.5) {
       html += '<button type="button" class="btn" id="btn-usar-real" data-factor="' + (Math.round(factor * 1000) / 1000) + '">Usar ×' + A.fmtUp(factor, 3) + ' en el perfil</button>';
-    } else if (dif && porDia && pal >= 1.2 && pal <= 2.2) {
+    } else if (dif && porDia && pal >= MIN && pal <= 2.2) {
       html += '<button type="button" class="btn" id="btn-usar-pal" data-pal="' + (Math.round(pal * 100) / 100) + '">Usar base ×' + A.fmtUp(pal, 2) + ' para el resto del día</button>';
+    } else if (dif && (porDia ? pal : factor) < MIN) {
+      html += '<p class="hint is-off">Tu gasto medido queda por debajo de 1,40 × TMB, lo mínimo que la FAO considera sano a largo plazo. ' +
+        'Antes de comer menos, revisa que el plan sea lo que de verdad comes y que los pesajes sean en ayunas; si se confirma, mejor sube la actividad del día.</p>';
     } else if (dif && porDia) {
       html += '<p class="hint">La diferencia es más grande de lo que explica el resto del día: revisa los minutos del ejercicio en Entreno o si comiste distinto a lo planeado.</p>';
     }
-    return html + '<p class="hint">Supone que comiste lo planeado. Si comiste distinto, el resultado cambia. Con más semanas de datos, más confiable.</p></div>';
+    return html + cambio + nota + '</div>';
   }
 
-  function renderSemanas(lista) {
+  function renderSemanas(p, lista) {
     var w = C.promediosSemanales(lista);
     if (!w.length) { $('peso-semanas').innerHTML = ''; return; }
-    $('peso-semanas').innerHTML = '<thead><tr><th scope="col">Semana del</th><th scope="col">Promedio</th><th scope="col">Pesajes</th><th scope="col">Cambio</th></tr></thead><tbody>' +
+    var sinPlan = p.semanasSinPlan || [];
+    $('peso-semanas').innerHTML = '<thead><tr><th scope="col">Semana del</th><th scope="col">Promedio</th><th scope="col">Pesajes</th><th scope="col">Cambio</th>' +
+      '<th scope="col">Sin plan</th></tr></thead><tbody>' +
       w.map(function (x) {
         var c = x.cambio;
-        return '<tr><th scope="row">' + fmtSemana.format(aFecha(x.semana)) + '</th><td>' + A.fmtUp(x.promedio, 2) + ' kg</td><td>' + x.n + '</td>' +
-          '<td class="' + (c === null ? '' : c < 0 ? 'baja' : c > 0 ? 'sube' : '') + '">' + (c === null ? '—' : (c > 0 ? '+' : c < 0 ? '−' : '') + A.fmtUp(Math.abs(c), 2)) + '</td></tr>';
+        var fuera = sinPlan.indexOf(x.semana) >= 0;
+        var nombre = fmtSemana.format(aFecha(x.semana));
+        return '<tr' + (fuera ? ' class="fuera"' : '') + '><th scope="row">' + nombre + '</th><td>' + A.fmtUp(x.promedio, 2) + ' kg</td><td>' + x.n + '</td>' +
+          '<td class="' + (c === null ? '' : c < 0 ? 'baja' : c > 0 ? 'sube' : '') + '">' + (c === null ? '—' : (c > 0 ? '+' : c < 0 ? '−' : '') + A.fmtUp(Math.abs(c), 2)) + '</td>' +
+          '<td><input type="checkbox" class="sem-sin-plan" data-semana="' + x.semana + '"' + (fuera ? ' checked' : '') +
+          ' aria-label="La semana del ' + nombre + ' no seguí el plan"></td></tr>';
       }).join('') + '</tbody>';
   }
 
@@ -170,10 +183,33 @@
     caja.innerHTML = '<span>Borrado el pesaje del ' + esc(fmtFecha.format(aFecha(fecha))) + '. <button type="button" class="link-btn" id="btn-peso-deshacer">Deshacer</button></span>';
   });
 
+  // Semanas en que no se siguió el plan: no cuentan para el mantenimiento real.
+  $('peso-semanas').addEventListener('change', function (e) {
+    if (!e.target.classList.contains('sem-sin-plan')) return;
+    var p = A.activo();
+    var lunes = e.target.dataset.semana;
+    var lista = (p.semanasSinPlan || []).filter(function (f) { return f !== lunes; });
+    if (e.target.checked) lista.push(lunes);
+    A.cambiarPerfil(p.id, { semanasSinPlan: lista.sort() });
+    deshacer = null;
+    render();
+  });
+
   $('peso-calib').addEventListener('click', function (e) {
     var p = A.activo();
     var cambios = null;
     var texto = '';
+    if (e.target.id === 'btn-cambio' || e.target.id === 'btn-cambio-quitar') {
+      var fecha = e.target.id === 'btn-cambio' ? $('p-cambio').value : null;
+      if (e.target.id === 'btn-cambio' && !(fecha && isFinite(C.diaNum(fecha)))) { $('p-cambio').focus(); return; }
+      deshacer = { tipo: 'perfil', pid: p.id, antes: A.cambiarPerfil(p.id, { cambioDieta: fecha }) };
+      render();
+      var aviso = $('peso-status');
+      aviso.className = 'bar-status is-ok';
+      aviso.innerHTML = '<span>' + esc(fecha ? 'Marcado el cambio del ' + fmtFecha.format(aFecha(fecha)) + ': los 14 días siguientes no cuentan para el mantenimiento real.' : 'Quitado el cambio.') +
+        ' <button type="button" class="link-btn" id="btn-peso-deshacer">Deshacer</button></span>';
+      return;
+    }
     if (e.target.id === 'btn-usar-real') {
       cambios = { factor: parseFloat(e.target.dataset.factor) };
       texto = 'El perfil «' + p.nombre + '» ahora usa ×' + A.fmtUp(cambios.factor, 3) + '.';

@@ -9,7 +9,7 @@
   var esc = A.esc;
   var CORTO = A.DIAS_INFO.corto;
   var LARGO = A.DIAS_INFO.largo;
-  var HOY = A.DIAS_INFO.hoy;
+  var HOY = A.hoyDia();
 
   // Intensidad para actividades que no están en el catálogo (MET de referencia del Compendio).
   var INTENSIDAD = [
@@ -20,6 +20,7 @@
   ];
 
   var dia = HOY;        // día que se edita
+  A.alCambiarDia(function (nuevo, viejo) { if (dia === viejo) dia = nuevo; HOY = nuevo; });
   var destinos = {};    // días a los que se copia
   var confirmar = null; // copia pendiente de confirmar (reemplaza días con ejercicio)
   var deshacer = null;  // { tipo, pid, ... } para volver atrás
@@ -83,6 +84,7 @@
       return '<li class="act-item" data-id="' + esc(x.id) + '">' +
         '<span class="act-nombre"><b>' + esc(x.nombre) + '</b>' + meta +
           '<input class="act-nota" type="text" data-k="nota" maxlength="80" value="' + esc(x.nota || '') + '" placeholder="Detalle (opcional): lugar, ritmo…" aria-label="Detalle de ' + esc(x.nombre) + '">' +
+          (ACT.notaDe(x.codigo) ? '<details class="act-ayuda"><summary>¿7,3 o 10,3 MET?</summary><p>' + esc(ACT.notaDe(x.codigo)) + '</p></details>' : '') +
           (x.rounds ? '' : '<button type="button" class="link-btn act-a-rounds" data-accion="por-rounds">Hacerlo por rounds, con ejercicios en los descansos</button>') +
         '</span>' +
         '<span class="gramos">' + minutos + ' min</span>' +
@@ -226,6 +228,9 @@
 
   function renderGasto(p, e) {
     $('gasto-title').textContent = 'Lo que suma el ' + LARGO[dia];
+    var aviso60 = C.avisoEdadEjercicio(p.edad); // los MET del Compendio de adultos son para 19 a 59 años
+    $('ent-edad').textContent = aviso60 || '';
+    $('ent-edad').hidden = !aviso60;
     var l = e.dias[dia] || [];
     var minutos = l.reduce(function (s, x) { return s + C.detalleActividad(x, 0).minutos; }, 0);
     var r = C.calcPerfil(p, { palBase: e.palBase, kcalEjercicio: A.ok(p.peso) ? C.kcalEjercicioDia(l, p.peso) : NaN });

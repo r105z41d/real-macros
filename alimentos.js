@@ -36,6 +36,7 @@
     var p = r.por100;
     var meta = [];
     if (a.base !== 100) meta.push('Etiqueta: ' + A.fmtUp(a.base, 1) + ' g = ' + A.fmtUp(a.kcal, 1) + ' kcal');
+    if (a.estado) meta.push(a.estado === 'crudo' ? 'crudo' : 'cocido');
     if (a.fuente) meta.push(esc(a.fuente));
     if (r.problemas.length) meta.push('<span class="tag-warn">Revisar kcal</span>');
     return '<li><button type="button" class="alim-item" data-id="' + esc(a.id) + '" aria-current="' + (a.id === editando) + '">' +
@@ -57,7 +58,7 @@
 
   // ---------- Formulario ----------
   var form = $('alim-form');
-  var CAMPOS = ['nombre', 'base', 'kcal', 'prot', 'grasa', 'carbs', 'fuente', 'nota'];
+  var CAMPOS = ['nombre', 'estado', 'base', 'kcal', 'prot', 'grasa', 'carbs', 'fibra', 'fuente', 'nota'];
 
   function abrir(id) {
     editando = id;
@@ -66,7 +67,7 @@
     $('alim-form-title').textContent = a ? 'Editar alimento' : 'Nuevo alimento';
     CAMPOS.forEach(function (k) {
       var el = $('a-' + k);
-      if (!a) el.value = k === 'base' ? '100' : '';
+      if (!a) el.value = k === 'base' ? '100' : k === 'estado' ? 'cocido' : '';
       else if (typeof a[k] === 'number') el.value = A.fmtIn(a[k], 4);
       else el.value = a[k] || '';
     });
@@ -116,10 +117,10 @@
 
   function renderEnlaces(nombre) {
     if (!nombre) { $('a-links').innerHTML = ''; return; }
-    var q = encodeURIComponent(nombre);
-    $('a-links').innerHTML =
-      '<a href="https://www.fatsecret.es/calor%C3%ADas-nutrici%C3%B3n/search?q=' + q + '" target="_blank" rel="noopener">Buscar en FatSecret</a>' +
-      '<a href="https://www.google.com/search?q=' + encodeURIComponent('site:fitia.app ' + nombre) + '" target="_blank" rel="noopener">Buscar en Fitia</a>';
+    // Primero las tablas oficiales (ICBF, USDA); FatSecret y Fitia son colaborativas y tienen errores frecuentes.
+    $('a-links').innerHTML = D.FUENTES_ALIMENTOS.map(function (f) {
+      return '<a href="' + esc(f.url(nombre)) + '" target="_blank" rel="noopener">' + esc(f.nombre) + (f.confiable ? '' : ' <small>(colaborativa)</small>') + '</a>';
+    }).join('');
   }
 
   form.addEventListener('input', actualizarVista);

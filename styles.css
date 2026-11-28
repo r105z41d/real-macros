@@ -199,6 +199,7 @@ button, input, select { font: inherit; color: inherit; }
 .pill-ok { color: var(--accent); background: var(--accent-soft); }
 .pill-warn { color: var(--warn); background: var(--warn-bg); }
 .pill-info { color: var(--carbs); background: var(--surface-2); }
+.pill-bad { color: var(--bad); background: var(--bad-bg); }
 .guia-body { display: grid; gap: 2px; min-width: 0; }
 .guia-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
 .guia-valor { font-variant-numeric: tabular-nums; color: var(--ink); font-weight: 500; }
@@ -227,6 +228,11 @@ input[type="text"], select {
 }
 input[aria-invalid="true"] { border-color: var(--bad); background: var(--bad-bg); }
 input:disabled { opacity: 0.5; }
+.checks { display: grid; gap: 6px; }
+.check { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; line-height: 1.35; cursor: pointer; }
+.check input { width: 18px; height: 18px; margin: 1px 0 0; flex: none; accent-color: var(--accent); }
+.condiciones .hint { margin: 0; }
+.leido { grid-column: 1 / -1; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .hint { font-size: 13px; color: var(--muted); }
 .hint.is-off { color: var(--warn); font-weight: 600; }
 .row-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
@@ -246,6 +252,10 @@ input:disabled { opacity: 0.5; }
 .seg-control input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -4px; }
 
 .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.ritmos .chip small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.ritmos .chip[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.ritmos .chip[aria-pressed="true"] small { color: inherit; opacity: 0.8; }
+.ritmos .chip:disabled { opacity: 0.5; cursor: default; }
 .chip { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 6px 12px; font-size: 14px; cursor: pointer; }
 .chip:hover { border-color: var(--accent); }
 
@@ -605,3 +615,15 @@ input[type="date"] { width: 100%; min-height: 44px; padding: 8px 12px; border: 1
 @media (prefers-reduced-motion: reduce) {
   .seg { transition: none; }
 }
+
+/* Entreno: ayuda para elegir el MET */
+.act-ayuda { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.act-ayuda summary { cursor: pointer; font-weight: 600; width: max-content; max-width: 100%; }
+.act-ayuda p { margin: 4px 0 0; line-height: 1.4; }
+
+.aviso-medico { margin: 0; font-size: 13px; color: var(--muted); border-left: 3px solid var(--line); padding: 4px 0 4px 10px; }
+.fibra-dia { margin: 0; font-size: 14px; color: var(--muted); }
+.fibra-dia.is-off { color: var(--warn); font-weight: 600; }
+.ritmos { display: grid; gap: 6px; }
+.ritmo-grupo { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ritmo-lbl { font-size: 13px; font-weight: 600; color: var(--muted); min-width: 44px; }

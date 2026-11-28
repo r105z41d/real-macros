@@ -267,8 +267,16 @@
     return { codigo: t[0], nombre: t[1], met: porCodigo(t[0]).met, metTope: metTope(t[0]) };
   });
 
+  // Notas para elegir entre actividades parecidas del Compendio.
+  var NOTA_KICKBOXING = 'El Compendio tiene dos valores para el kickboxing: «Kickboxing» (7,3 MET) y «Artes marciales, ritmo moderado» (10,3 MET), ' +
+    'que también lo incluye. Elige por el ritmo: técnica en el saco o clase con pausas dentro del round, 7,3; rounds seguidos a ritmo de pelea, ' +
+    'sin parar, 10,3. Si dudas, deja 7,3 y corrígelo con tus pesajes.';
+  var NOTAS = { '15457': NOTA_KICKBOXING, '15430': NOTA_KICKBOXING };
+  /** Nota para elegir el MET de una actividad (o null si no tiene). */
+  function notaDe(codigo) { return Object.prototype.hasOwnProperty.call(NOTAS, codigo) ? NOTAS[codigo] : null; }
+
   return {
     CATALOGO: CATALOGO, EJERCICIOS: EJERCICIOS, TIPOS_EJERCICIO: TIPOS,
-    buscar: buscar, porCodigo: porCodigo, normal: normal, metTope: metTope
+    buscar: buscar, porCodigo: porCodigo, normal: normal, metTope: metTope, notaDe: notaDe
   };
 });

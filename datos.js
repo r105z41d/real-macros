@@ -17,22 +17,104 @@
   var LIMITES = {
     peso: { min: 20, max: 400, nombre: 'Peso (kg)' },
     altura: { min: 80, max: 250, nombre: 'Altura (cm)' },
-    edad: { min: 10, max: 110, nombre: 'Edad' },
-    factor: { min: 1, max: 2.5, nombre: 'Factor de actividad' },
+    edad: { min: 18, max: 110, nombre: 'Edad' }, // Mifflin-St Jeor y el Compendio se hicieron con adultos
+    factor: { min: 1.4, max: 2.5, nombre: 'Factor de actividad' }, // FAO: por debajo de 1,40 no es sano a largo plazo
     ajuste: { min: -2000, max: 2000, nombre: 'Ajuste (kcal)' },
     protGkg: { min: 0, max: 5, nombre: 'Proteína (g/kg)' },
-    grasaPct: { min: 0, max: 100, nombre: 'Grasa (%)' }
+    grasaPct: { min: 0, max: 100, nombre: 'Grasa (%)' },
+    cintura: { min: 40, max: 250, nombre: 'Cintura (cm)' } // opcional: relación cintura/estatura (NICE)
   };
+  var MENSAJE_MENOR = 'La app es para adultos de 18 años o más: sus fórmulas (Mifflin-St Jeor y el Compendio de actividades) se hicieron con adultos. ' +
+    'Para menores de 18, el plan de comida lo hace pediatría o un profesional de nutrición, porque necesitan energía para crecer.';
   // Medidas que un perfil recién creado puede tener vacías.
-  var OPCIONALES = ['peso', 'altura', 'edad'];
-  var POR_DEFECTO = { factor: 1.55, ajuste: -300, protGkg: 2, grasaPct: 30 };
+  var OPCIONALES = ['peso', 'altura', 'edad', 'cintura'];
+  // Un perfil nuevo empieza en mantener: nadie queda en déficit sin elegirlo.
+  var POR_DEFECTO = { factor: 1.55, ajuste: 0, protGkg: 2, grasaPct: 30 };
 
-  /** Acepta números y textos como "2,2" o "2.2". Cualquier otra cosa → NaN. */
+  // Condiciones de salud en las que el plan se hace con el médico o el nutricionista: sin déficit por defecto,
+  // y con enfermedad renal, proteína de 0,8 g/kg (KDIGO 2024).
+  var CONDICIONES = {
+    embarazo: 'Embarazo o lactancia',
+    renal: 'Enfermedad renal crónica',
+    diabetes: 'Diabetes con insulina o sulfonilureas',
+    tca: 'Antecedentes de trastornos de la conducta alimentaria'
+  };
+  var PROT_RENAL = 0.8;
+
+  function condicionesValidas(lista) {
+    var out = [];
+    (Array.isArray(lista) ? lista : []).forEach(function (c) {
+      if (typeof c === 'string' && Object.prototype.hasOwnProperty.call(CONDICIONES, c) && out.indexOf(c) < 0) out.push(c);
+    });
+    return out;
+  }
+
+  /**
+   * Al marcar una condición: si había déficit, el perfil pasa a mantener; con enfermedad renal, la proteína
+   * baja a 0,8 g/kg. Cambia el perfil y devuelve lo que cambió (textos), o [] si no hizo falta.
+   */
+  function ajustarPorCondiciones(p) {
+    var cs = condicionesValidas(p.condiciones);
+    var cambios = [];
+    if (cs.length && p.ajuste < 0) {
+      p.ajuste = 0;
+      cambios.push('El objetivo pasó a mantener: con ' + (cs.length === 1 ? 'esta condición' : 'estas condiciones') + ', un déficit se decide con tu médico o nutricionista.');
+    }
+    if (cs.indexOf('renal') >= 0 && p.protGkg > PROT_RENAL) {
+      p.protGkg = PROT_RENAL;
+      cambios.push('La proteína bajó a 0,8 g/kg, lo que recomienda la guía KDIGO 2024 con enfermedad renal.');
+    }
+    return cambios;
+  }
+
+  /**
+   * Lee un número escrito a mano, como se escribe en Colombia o con punto decimal:
+   *   - con punto y coma, el último de los dos es el decimal: «2.384,53» y «2,384.53» → 2384,53;
+   *   - la coma sola es decimal: «1,5» → 1,5;
+   *   - un punto seguido de exactamente 3 cifras, con parte entera de 1 a 3 cifras distinta de 0, es de miles:
+   *     «1.250» → 1250 y «1.250.000» → 1250000; en cambio «1.5», «1.25» y «0.250» son decimales;
+   *   - los espacios separan miles: «1 250» → 1250.
+   * Cualquier otra cosa → NaN.
+   */
   function num(v) {
     if (typeof v === 'number') return isFinite(v) ? v : NaN;
     if (typeof v !== 'string') return NaN;
-    var s = v.trim().replace(/\s+/g, '').replace(',', '.');
-    return /^[+-]?(\d+\.?\d*|\.\d+)$/.test(s) ? parseFloat(s) : NaN;
+    var s = v.trim().replace(/[\s  ]+/g, '');
+    var signo = '';
+    if (/^[+-]/.test(s)) { signo = s.charAt(0) === '-' ? '-' : ''; s = s.slice(1); }
+    var coma = s.lastIndexOf(',');
+    var punto = s.lastIndexOf('.');
+    var entero = s;
+    var dec = '';
+    if (coma >= 0 && punto >= 0) {
+      var sepDec = coma > punto ? ',' : '.';
+      var i = Math.max(coma, punto);
+      entero = s.slice(0, i);
+      dec = s.slice(i + 1);
+      if (!milesValidos(entero, sepDec === ',' ? '.' : ',')) return NaN;
+      entero = entero.replace(/[.,]/g, '');
+    } else if (coma >= 0) {
+      if (s.indexOf(',') !== coma) return NaN; // varias comas
+      entero = s.slice(0, coma);
+      dec = s.slice(coma + 1);
+    } else if (punto >= 0) {
+      var partes = s.split('.');
+      if (partes.length > 2) {
+        if (!milesValidos(s, '.')) return NaN;
+        entero = partes.join('');
+      } else if (partes[1].length === 3 && /^[1-9]\d{0,2}$/.test(partes[0])) {
+        entero = partes.join(''); // «1.250»: punto de miles
+      } else {
+        entero = partes[0];
+        dec = partes[1];
+      }
+    }
+    if (!/^\d*$/.test(entero) || !/^\d*$/.test(dec) || (entero === '' && dec === '')) return NaN;
+    return parseFloat(signo + (entero || '0') + (dec ? '.' + dec : ''));
+  }
+  /** «1.250.000» con sep '.': grupos de 3 cifras tras el primero (de 1 a 3). */
+  function milesValidos(s, sep) {
+    return new RegExp('^\\d{1,3}(\\' + sep + '\\d{3})*$').test(s);
   }
 
   var contador = 0;
@@ -57,11 +139,26 @@
   }
   function propio(obj, clave) { return Object.prototype.hasOwnProperty.call(obj, clave); }
 
+  /**
+   * Los factores de antes «Sedentario» (×1,2) y «Ligero» (×1,375) quedan por debajo de 1,40, el mínimo de
+   * la FAO compatible con la salud a largo plazo: un perfil guardado o importado con un factor de 1 a 1,40
+   * pasa a ×1,40. Cambia el perfil y devuelve el aviso (o null si no hacía falta).
+   */
+  function subirFactor(p) {
+    var f = num(p && p.factor);
+    if (!(isFinite(f) && f >= 1 && f < LIMITES.factor.min)) return null;
+    p.factor = LIMITES.factor.min;
+    return '«' + (p.nombre || 'Sin nombre') + '»: el factor de actividad ×' + String(f).replace('.', ',') +
+      ' quedaba por debajo de 1,40, el mínimo de la FAO compatible con la salud a largo plazo. Ahora usa ×1,40; ' +
+      'si haces ejercicio, «Según mi ejercicio» calcula mejor tu gasto.';
+  }
+
   /** Perfil nuevo: medidas vacías para que la persona las llene; el resto con valores de partida. */
   function perfilNuevo() {
     return {
-      id: nuevoId(), nombre: '', sexo: 'h', modo: 'factor', peso: null, altura: null, edad: null,
-      factor: POR_DEFECTO.factor, ajuste: POR_DEFECTO.ajuste, protGkg: POR_DEFECTO.protGkg, grasaPct: POR_DEFECTO.grasaPct
+      id: nuevoId(), nombre: '', sexo: 'h', modo: 'factor', peso: null, altura: null, edad: null, cintura: null,
+      factor: POR_DEFECTO.factor, ajuste: POR_DEFECTO.ajuste, protGkg: POR_DEFECTO.protGkg, grasaPct: POR_DEFECTO.grasaPct,
+      condiciones: [], cambioDieta: null, semanasSinPlan: []
     };
   }
 
@@ -81,6 +178,7 @@
 
     // modo: 'factor' = gasto fijo (TMB × factor); 'ejercicio' = cada día con su ejercicio (pestaña Entreno).
     var p = { id: idOGenerar(raw.id), nombre: nombre, sexo: sexo, modo: raw.modo === 'ejercicio' ? 'ejercicio' : 'factor' };
+    var aviso = subirFactor(raw = Object.assign({}, raw, { nombre: nombre }));
     var campos = Object.keys(LIMITES);
     for (var i = 0; i < campos.length; i++) {
       var k = campos[i];
@@ -93,15 +191,37 @@
       }
       var v = num(raw[k]);
       if (!isFinite(v)) return { ok: false, error: '«' + nombre + '»: ' + lim.nombre + ' no es un número.' };
+      if (k === 'edad' && v < lim.min) return { ok: false, error: '«' + nombre + '»: ' + MENSAJE_MENOR };
       if (v < lim.min || v > lim.max) {
         return { ok: false, error: '«' + nombre + '»: ' + lim.nombre + ' = ' + v + ' está fuera del rango ' + lim.min + '–' + lim.max + '.' };
       }
       p[k] = v;
     }
-    return { ok: true, perfil: p };
+    p.condiciones = condicionesValidas(raw.condiciones);
+    // Calibración (pestaña Peso): fecha de un cambio de dieta o de empezar creatina, y semanas sin seguir el plan.
+    p.cambioDieta = fechaValida(raw.cambioDieta) ? raw.cambioDieta : null;
+    p.semanasSinPlan = (Array.isArray(raw.semanasSinPlan) ? raw.semanasSinPlan : [])
+      .filter(function (f, i, xs) { return fechaValida(f) && xs.indexOf(f) === i; }).slice(-104);
+    var out = { ok: true, perfil: p };
+    if (aviso) out.aviso = aviso;
+    return out;
   }
 
   // ---------- Alimentos ----------
+  var ESTADOS_ALIMENTO = { crudo: 'Crudo', cocido: 'Cocido', '': 'No aplica (listo o empacado)' };
+
+  // Dónde buscar los valores de un alimento: primero las tablas oficiales; FatSecret y Fitia son
+  // bases colaborativas, con errores frecuentes.
+  var FUENTES_ALIMENTOS = [
+    { id: 'icbf', nombre: 'Tabla del ICBF (Colombia)', confiable: true,
+      url: function () { return 'https://www.icbf.gov.co/bienestar/nutricion/tabla-alimentos'; } },
+    { id: 'usda', nombre: 'USDA FoodData Central', confiable: true,
+      url: function (q) { return 'https://fdc.nal.usda.gov/food-search?query=' + encodeURIComponent(q); } },
+    { id: 'fatsecret', nombre: 'FatSecret', confiable: false,
+      url: function (q) { return 'https://www.fatsecret.es/calor%C3%ADas-nutrici%C3%B3n/search?q=' + encodeURIComponent(q); } },
+    { id: 'fitia', nombre: 'Fitia', confiable: false,
+      url: function (q) { return 'https://www.google.com/search?q=' + encodeURIComponent('site:fitia.app ' + q); } }
+  ];
   var LIMITES_ALIMENTO = {
     base: { min: 0.1, max: 5000, nombre: 'Gramaje base' },
     kcal: { min: 0, max: 45000, nombre: 'kcal' },
@@ -133,6 +253,15 @@
     if (a.kcal * f > 950) return { ok: false, error: '«' + nombre + '»: más de 950 kcal por 100 g no es posible (el aceite puro tiene 900).' };
     var suma = (a.prot + a.carbs + a.grasa) * f;
     if (suma > 102) return { ok: false, error: '«' + nombre + '»: proteína + carbos + grasa pesan más que el alimento.' };
+    // Fibra (opcional): vacía = sin dato, no 0.
+    a.fibra = null;
+    if (raw.fibra !== undefined && raw.fibra !== null && raw.fibra !== '') {
+      var fib = num(raw.fibra);
+      if (!isFinite(fib) || fib < 0 || fib * f > 100) return { ok: false, error: '«' + nombre + '»: la fibra está fuera de rango.' };
+      a.fibra = fib;
+    }
+    // Crudo o cocido: la mayor fuente de error al contar (100 g de arroz crudo son unos 300 g cocido).
+    a.estado = typeof raw.estado === 'string' && Object.prototype.hasOwnProperty.call(ESTADOS_ALIMENTO, raw.estado) ? raw.estado : '';
     a.fuente = typeof raw.fuente === 'string' ? raw.fuente.trim().slice(0, 80) : '';
     a.nota = typeof raw.nota === 'string' ? raw.nota.trim().slice(0, 200) : '';
     return { ok: true, alimento: a };
@@ -163,22 +292,52 @@
       ingredientes.push({ ref: ing.ref.trim(), gramos: g });
     }
     var pesoTotal = null;
+    var confirmado = raw.pesoConfirmado === true;
     if (raw.pesoTotal !== undefined && raw.pesoTotal !== null && raw.pesoTotal !== '') {
       pesoTotal = num(raw.pesoTotal);
       if (!isFinite(pesoTotal) || pesoTotal <= 0 || pesoTotal > 50000) {
         return { ok: false, error: 'Receta «' + nombre + '»: el peso de la preparación lista debe ser mayor que 0 g.' };
       }
-    }
-    return {
-      ok: true,
-      receta: {
-        id: idOGenerar(raw.id),
-        nombre: nombre,
-        ingredientes: ingredientes,
-        pesoTotal: pesoTotal,
-        nota: typeof raw.nota === 'string' ? raw.nota.trim().slice(0, 200) : ''
+      // Una olla lista pesa entre el 30 % (se evapora mucha agua) y el 400 % (el arroz o la pasta absorben agua)
+      // de sus ingredientes. Fuera de eso casi siempre es un error de tecleo: se pide confirmar.
+      var pesoIng = ingredientes.reduce(function (s, x) { return s + x.gramos; }, 0);
+      var ratio = pesoIng > 0 ? pesoTotal / pesoIng : 1;
+      if (!confirmado && (ratio < OLLA.min || ratio > OLLA.max)) {
+        return {
+          ok: false, confirmar: true,
+          error: 'Receta «' + nombre + '»: la olla lista pesaría ' + decimal(pesoTotal) + ' g, el ' + decimal(Math.round(ratio * 10000) / 100) +
+            ' % de los ' + decimal(pesoIng) + ' g de ingredientes. Lo normal está entre el 30 % y el 400 %: revisa el número o confirma que de verdad pesa eso.'
+        };
       }
+    } else {
+      confirmado = false;
+    }
+    var receta = {
+      id: idOGenerar(raw.id),
+      nombre: nombre,
+      ingredientes: ingredientes,
+      pesoTotal: pesoTotal,
+      nota: typeof raw.nota === 'string' ? raw.nota.trim().slice(0, 200) : ''
     };
+    if (confirmado) receta.pesoConfirmado = true;
+    return { ok: true, receta: receta };
+  }
+  var OLLA = { min: 0.3, max: 4 };
+  function decimal(x) { return String(Math.round(x * 100) / 100).replace('.', ','); }
+
+  /** kcal por 100 g de una receta con los alimentos dados (null si no se puede calcular). */
+  function kcalPor100Receta(receta, alimentos) {
+    var porId = Object.create(null);
+    (alimentos || []).forEach(function (a) { porId[a.id] = a; });
+    var kcal = 0;
+    var pesoIng = 0;
+    receta.ingredientes.forEach(function (ing) {
+      pesoIng += ing.gramos;
+      var a = porId[ing.ref];
+      if (a && a.base > 0) kcal += a.kcal * ing.gramos / a.base;
+    });
+    var peso = receta.pesoTotal > 0 ? receta.pesoTotal : pesoIng;
+    return peso > 0 ? kcal / peso * 100 : null;
   }
 
   /** Línea del día: { id, tipo: 'alimento' | 'receta', ref, gramos }. */
@@ -391,12 +550,17 @@
   }
 
   /** Registro de peso: { fecha: 'AAAA-MM-DD', kg }. */
+  /** 'AAAA-MM-DD' de una fecha que existe (no «2026-02-30»). */
+  function fechaValida(f) {
+    if (typeof f !== 'string') return false;
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(f);
+    return !!m && new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).toISOString().slice(0, 10) === f;
+  }
+
   function validarPeso(raw) {
     if (!raw || typeof raw !== 'object') return { ok: false, error: 'Registro de peso inválido.' };
     var f = String(raw.fecha || '');
-    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(f);
-    var real = m && new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).toISOString().slice(0, 10) === f;
-    if (!real) return { ok: false, error: 'Fecha inválida: «' + f + '».' };
+    if (!fechaValida(f)) return { ok: false, error: 'Fecha inválida: «' + f + '».' };
     var kg = num(raw.kg);
     if (!isFinite(kg) || kg < 20 || kg > 400) return { ok: false, error: f + ': el peso debe estar entre 20 y 400 kg.' };
     return { ok: true, registro: { fecha: f, kg: kg } };
@@ -470,6 +634,7 @@
     lista.forEach(function (raw) {
       var v = validar(raw);
       if (!v.ok) { errores.push(v.error); return; }
+      if (v.aviso && sec.avisos) sec.avisos.push(v.aviso);
       var x = v[clave];
       var traeId = raw && typeof raw.id === 'string' && idSeguro(raw.id.trim());
       var idx = destino.findIndex(function (y) {
@@ -565,7 +730,7 @@
       state: clonar(state), agregados: [], reemplazados: [], ids: [],
       alimentos: { agregados: [], reemplazados: [], ids: [] },
       recetas: { agregados: [], reemplazados: [], ids: [] },
-      dias: [], entreno: [], pesos: [], errores: []
+      dias: [], entreno: [], pesos: [], errores: [], avisos: []
     };
     if (!Array.isArray(res.state.perfiles)) res.state.perfiles = [];
     if (!Array.isArray(res.state.alimentos)) res.state.alimentos = [];
@@ -601,7 +766,18 @@
 
     if (perfiles) mezclar(res.state.perfiles, perfiles, validarPerfil, 'perfil', res, res.errores);
     if (alimentos) mezclar(res.state.alimentos, alimentos, validarAlimento, 'alimento', res.alimentos, res.errores);
-    if (recetas) mezclar(res.state.recetas, recetas, validarReceta, 'receta', res.recetas, res.errores);
+    if (recetas) {
+      // Mismo tope que los alimentos: más de 950 kcal por 100 g no existe (el aceite puro tiene 900).
+      mezclar(res.state.recetas, recetas, function (raw) {
+        var v = validarReceta(raw);
+        if (!v.ok) return v;
+        var k = kcalPor100Receta(v.receta, res.state.alimentos);
+        if (k > 950) {
+          return { ok: false, error: 'Receta «' + v.receta.nombre + '»: daría ' + Math.round(k) + ' kcal por 100 g, y más de 950 kcal por 100 g no es posible. Revisa el peso de la olla.' };
+        }
+        return v;
+      }, 'receta', res.recetas, res.errores);
+    }
     if (dias) importarDias(res, dias);
     if (entreno) importarEntreno(res, entreno);
     if (pesos) importarPesos(res, pesos);
@@ -615,12 +791,20 @@
     APP: APP,
     FORMATO: FORMATO,
     LIMITES: LIMITES,
+    MENSAJE_MENOR: MENSAJE_MENOR,
+    subirFactor: subirFactor,
+    CONDICIONES: CONDICIONES,
+    PROT_RENAL: PROT_RENAL,
+    condicionesValidas: condicionesValidas,
+    ajustarPorCondiciones: ajustarPorCondiciones,
     POR_DEFECTO: POR_DEFECTO,
     num: num,
     nuevoId: nuevoId,
     perfilNuevo: perfilNuevo,
     validarPerfil: validarPerfil,
     LIMITES_ALIMENTO: LIMITES_ALIMENTO,
+    ESTADOS_ALIMENTO: ESTADOS_ALIMENTO,
+    FUENTES_ALIMENTOS: FUENTES_ALIMENTOS,
     validarAlimento: validarAlimento,
     DIAS: DIAS,
     validarReceta: validarReceta,

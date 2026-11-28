@@ -97,6 +97,7 @@
         <div><dt>TMB</dt><dd><span id="res-tmb">—</span> <small>kcal</small></dd></div>
         <div><dt>TDEE</dt><dd><span id="res-tdee">—</span> <small>kcal</small></dd></div>
         <div><dt>IMC</dt><dd><span id="res-imc">—</span> <small id="res-imc-cat"></small></dd></div>
+        <div id="res-cintura-wrap" hidden><dt>Cintura/estatura</dt><dd><span id="res-cintura">—</span> <small id="res-cintura-cat"></small></dd></div>
       </dl>
 
       <ul class="avisos" id="res-avisos"></ul>
@@ -111,6 +112,8 @@
         <ol class="formula" id="res-formula"></ol>
         <p class="note">Las kcal objetivo, no el TDEE, son la base del reparto de macros. Proteína y carbohidratos aportan 4 kcal/g; la grasa, 9 kcal/g.</p>
       </details>
+
+      <p class="aviso-medico">Esta app calcula estimaciones y no reemplaza a un médico ni a un nutricionista. Si tienes una enfermedad, estás en embarazo o lactancia, o tomas medicamentos, haz tu plan con un profesional.</p>
     </section>
 
     <!-- Formulario -->
@@ -143,6 +146,13 @@
           <label for="f-edad">Edad <span class="u">años</span></label>
           <input id="f-edad" name="edad" type="text" inputmode="numeric">
         </div>
+      </div>
+      <p class="form-error" id="f-edad-menor" role="alert" hidden></p>
+
+      <div class="field">
+        <label for="f-cintura">Cintura <span class="u">cm, opcional</span></label>
+        <input id="f-cintura" name="cintura" type="text" inputmode="decimal">
+        <p class="hint">A la altura del ombligo, sin apretar. Junto al IMC muestra la relación cintura/estatura, que sí distingue la grasa del abdomen.</p>
       </div>
 
       <fieldset class="field">
@@ -180,10 +190,15 @@
           <label for="f-ajuste">kcal por día</label>
           <input id="f-ajuste" name="ajuste" type="text" inputmode="numeric">
         </div>
-        <div class="presets">
-          <button type="button" class="chip" data-preset="300">Suave 300</button>
-          <button type="button" class="chip" data-preset="500">Agresivo 500</button>
-        </div>
+        <div class="presets ritmos" id="f-ritmos" role="group" aria-label="Ritmo por semana"></div>
+        <p class="hint">Por ritmo, en % de tu peso por semana: para bajar, 0,5–1 % conserva el músculo; para subir, 0,25–0,5 %.</p>
+      </fieldset>
+
+      <fieldset class="field condiciones">
+        <legend>Salud <span class="u">opcional</span></legend>
+        <p class="hint">Si alguna aplica, el plan se hace con tu médico o nutricionista: la app no pone déficit y te avisa.</p>
+        <div class="checks" id="f-condiciones"></div>
+        <p class="hint is-off" id="f-condiciones-cambio" hidden></p>
       </fieldset>
 
       <div class="row-2">
@@ -195,7 +210,7 @@
         <div class="field">
           <label for="f-grasa">Grasa <span class="u">% kcal</span></label>
           <input id="f-grasa" name="grasaPct" type="text" inputmode="decimal">
-          <p class="hint" id="hint-grasa">Rango 20–30 %</p>
+          <p class="hint" id="hint-grasa">Rango 20–35 % (la OMS sugiere hasta 30 %)</p>
         </div>
       </div>
 
@@ -220,6 +235,7 @@
   <section class="card sem-card datos-card" aria-labelledby="datos-title">
     <h2 class="card-title" id="datos-title">Tus datos</h2>
     <p id="datos-donde"></p>
+    <p class="hint is-off" id="datos-recordatorio" hidden></p>
     <div class="foot-actions">
       <button type="button" class="btn btn-primary" id="btn-respaldo">Descargar copia completa</button>
       <button type="button" class="btn" id="btn-respaldo-importar">Importar copia o archivo</button>
@@ -271,6 +287,15 @@
         <input id="a-nombre" name="nombre" type="text" maxlength="60" placeholder="Arroz blanco cocido">
       </div>
       <div class="field">
+        <label for="a-estado">¿Lo pesas crudo o cocido?</label>
+        <select id="a-estado" name="estado">
+          <option value="cocido">Cocido</option>
+          <option value="crudo">Crudo</option>
+          <option value="">No aplica (listo o empacado)</option>
+        </select>
+        <p class="hint">Los valores tienen que ser del alimento tal como lo pesas: 100 g de arroz crudo son unos 300 g cocido.</p>
+      </div>
+      <div class="field">
         <label for="a-base">Los valores son por <span class="u">gramos</span></label>
         <input id="a-base" name="base" type="text" inputmode="decimal" value="100">
         <p class="hint">100 g, o la porción de la etiqueta (por ejemplo, 30 g por scoop).</p>
@@ -292,17 +317,23 @@
           <label for="a-carbs">Carbohidratos <span class="u">g</span></label>
           <input id="a-carbs" name="carbs" type="text" inputmode="decimal">
         </div>
+        <div class="field">
+          <label for="a-fibra">Fibra <span class="u">g, opcional</span></label>
+          <input id="a-fibra" name="fibra" type="text" inputmode="decimal">
+        </div>
       </div>
 
       <div class="alim-preview" id="a-preview" aria-live="polite"></div>
 
       <div class="field">
         <label for="a-fuente">Fuente</label>
-        <input id="a-fuente" name="fuente" type="text" maxlength="80" list="fuentes" placeholder="Fitia, FatSecret, etiqueta…">
+        <input id="a-fuente" name="fuente" type="text" maxlength="80" list="fuentes" placeholder="Tabla ICBF, USDA, etiqueta…">
         <datalist id="fuentes">
-          <option value="Fitia"></option>
-          <option value="FatSecret"></option>
+          <option value="Tabla ICBF"></option>
+          <option value="USDA FoodData Central"></option>
           <option value="Etiqueta del producto"></option>
+          <option value="FatSecret"></option>
+          <option value="Fitia"></option>
           <option value="Página de venta"></option>
         </datalist>
         <p class="links" id="a-links"></p>
@@ -341,7 +372,7 @@
 
   <div class="card empty" id="rec-empty" hidden>
     <h2 class="empty-title">Junta alimentos en una receta</h2>
-    <p>Una receta suma sus ingredientes, como tu hoja «Ensalada». Si cocinas en tanda, anota lo que pesa la olla ya lista y en el día pesas solo tu porción.</p>
+    <p>Una receta suma sus ingredientes. Si cocinas en tanda, anota lo que pesa la olla ya lista y en el día pesas solo tu porción.</p>
     <div class="empty-actions">
       <button type="button" class="btn btn-primary" id="btn-rec-empty-add">Crear receta</button>
       <button type="button" class="btn" id="btn-rec-empty-import">Importar archivo</button>
@@ -416,6 +447,7 @@
       <p class="eyebrow" id="dia-resumen-title">—</p>
       <div class="medidores" id="dia-medidores"></div>
       <p class="hint" id="dia-resumen-nota"></p>
+      <p class="fibra-dia" id="dia-fibra" hidden></p>
     </section>
 
     <div class="dia-col">
@@ -460,6 +492,7 @@
         </table>
       </div>
       <p class="sem-ritmo" id="sem-ritmo"></p>
+      <p class="hint" id="sem-nota-7700" hidden></p>
     </section>
 
     <section class="card sem-card" aria-labelledby="sem-copiar-title">
@@ -553,6 +586,7 @@
     <section class="card sem-card" aria-labelledby="gasto-title">
       <h2 class="card-title" id="gasto-title">Lo que suma el día</h2>
       <div class="cifras" id="ent-cifras"></div>
+      <p class="hint is-off" id="ent-edad" hidden></p>
       <div id="ent-modo"></div>
       <div class="field">
         <label for="e-palBase">El resto de tu día, sin contar el ejercicio</label>
