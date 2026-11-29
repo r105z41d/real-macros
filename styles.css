@@ -621,7 +621,7 @@ input[type="date"] { width: 100%; min-height: 44px; padding: 8px 12px; border: 1
 .act-ayuda summary { cursor: pointer; font-weight: 600; width: max-content; max-width: 100%; }
 .act-ayuda p { margin: 4px 0 0; line-height: 1.4; }
 
-.aviso-medico { margin: 0; font-size: 13px; color: var(--muted); border-left: 3px solid var(--line); padding: 4px 0 4px 10px; }
+.aviso-medico { margin: 0; font-size: 13px; color: var(--muted); padding-top: 10px; border-top: 1px solid var(--line); }
 .fibra-dia { margin: 0; font-size: 14px; color: var(--muted); }
 .fibra-dia.is-off { color: var(--warn); font-weight: 600; }
 .ritmos { display: grid; gap: 6px; }
